@@ -158,6 +158,8 @@ void VulkanApp::createModel() {
   m_model.init(&m_core);
   loadVertexBuffer();
   loadTexture();
+  m_model.build();
+
   m_model.createDescriptorSets(*m_pipeline);
 }
 
@@ -192,7 +194,7 @@ void VulkanApp::loadTexture() {
 }
 
 void VulkanApp::createPipeline(GLFWwindow* window) {
-  m_pipeline = new VulkanGraphicsPipeline2(VulkanGraphicsPipeline2::PipelineDescriptor{
+  m_pipeline = new VulkanGraphicsPipeline3(VulkanGraphicsPipeline3::PipelineDescriptor{
     .device = m_device,
     .window = window,
     .vs = m_vs.shaderModule,

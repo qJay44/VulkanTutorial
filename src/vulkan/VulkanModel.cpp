@@ -6,6 +6,8 @@ namespace lve {
 
 #define UNIFORM_BUFFER_SIZE sizeof(glm::mat4)
 
+VulkanModel::VulkanModel(bool isDescriptorIndexing) : m_isDescriptorIndexing(isDescriptorIndexing) {}
+
 void VulkanModel::init(VulkanCore* core) {
   m_core = core;
 }
@@ -19,6 +21,17 @@ void VulkanModel::createDescriptorSets(VulkanGraphicsPipeline2& pipeline) {
 	updateModelDesc(md);
 
 	pipeline.updateDescriptorSets(md, m_descriptorSets);
+}
+
+void VulkanModel::createDescriptorSets(VulkanGraphicsPipeline3& pipeline) {
+	u32 numSubmeshes = m_meshes.size();
+	pipeline.allocateDescriptorSets(numSubmeshes, m_descriptorSets, m_textureDescriptorSet);
+
+	ModelDesc md;
+
+	updateModelDesc(md);
+
+	pipeline.updateDescriptorSets(md, m_descriptorSets, m_textureDescriptorSet);
 }
 
 void VulkanModel::recordCommandBuffer(VkCommandBuffer cmdBuf, VulkanGraphicsPipeline2& pipeline, u32 imageIndex) {
@@ -36,6 +49,31 @@ void VulkanModel::recordCommandBuffer(VkCommandBuffer cmdBuf, VulkanGraphicsPipe
 								NULL);	// pDynamicOffsets
 
 		vkCmdDraw(cmdBuf, m_meshes[submeshIndex].numIndices, instanceCount, baseVertex, firstInstance);
+	}
+}
+
+void VulkanModel::recordCommandBuffer(VkCommandBuffer cmdBuf, VulkanGraphicsPipeline3& pipeline, u32 imageIndex) {
+	u32 instanceCount = 1;
+	u32 baseVertex = 0;
+
+  vkCmdBindDescriptorSets(cmdBuf, VK_PIPELINE_BIND_POINT_GRAPHICS,
+              pipeline.getPipelineLayout(),
+              1,     // firstSet
+              1,     // descriptorSetCount
+              &m_textureDescriptorSet,
+              0,	   // dynamicOffsetCount
+              NULL); // pDynamicOffsets
+
+	for (u32 submeshIndex = 0; submeshIndex < m_meshes.size(); submeshIndex++) {
+		vkCmdBindDescriptorSets(cmdBuf, VK_PIPELINE_BIND_POINT_GRAPHICS,
+								pipeline.getPipelineLayout(),
+								0,     // firstSet
+								1,     // descriptorSetCount
+								&m_descriptorSets[imageIndex][submeshIndex],
+								0,	   // dynamicOffsetCount
+								NULL); // pDynamicOffsets
+
+		vkCmdDraw(cmdBuf, m_meshes[submeshIndex].numIndices, instanceCount, baseVertex, submeshIndex);
 	}
 }
 
@@ -62,6 +100,29 @@ void VulkanModel::addMesh(std::vector<Vertex>& vertices, std::vector<u32>& indic
 	m_vertexSize = sizeof(Vertex);
 }
 
+// Avoiding assimp...
+void VulkanModel::build() {
+  if (!m_isDescriptorIndexing)
+    error("[VulkanModel::build] Trying to build SSBO without the flag");
+
+  struct MetaData {
+    u32 materialIndex = 0;
+    u32 baseIndex = 0;
+    u32 numIndices = 0;
+    u32 baseVertex = 0;
+  };
+
+  std::vector<MetaData> metaDatas(m_meshes.size());
+  for (size_t i = 0; i < m_meshes.size(); i++) {
+    metaDatas[i].materialIndex = m_meshes[i].materialIndex;
+    metaDatas[i].baseIndex = m_meshes[i].baseIndex;
+    metaDatas[i].numIndices = m_meshes[i].numIndices;
+    metaDatas[i].baseVertex = m_meshes[i].baseVertex;
+  }
+
+  m_metaData = m_core->createSSBO(metaDatas.data(), metaDatas.size() * sizeof(MetaData));
+}
+
 void VulkanModel::update(u32 imageIndex, const mat4& transformation) {
 	std::vector<mat4> transformations(m_meshes.size());
 
@@ -80,6 +141,7 @@ const VulkanBufferAndMemory* VulkanModel::getIB() const { return &m_ib; }
 void VulkanModel::destroy() {
 	m_vb.destroy(m_core->getDevice());
 	m_ib.destroy(m_core->getDevice());
+	m_metaData.destroy(m_core->getDevice());
 
 	for (VulkanBufferAndMemory& ubo : m_uniformBuffers)
 		ubo.destroy(m_core->getDevice());
@@ -88,7 +150,7 @@ void VulkanModel::destroy() {
 void VulkanModel::updateModelDesc(ModelDesc& md) {
 	md.m_vb = m_vb.m_buffer;
 	md.m_ib = m_ib.m_buffer;
-
+  md.m_metaData = m_metaData.m_buffer;
 	md.m_uniforms.resize(m_core->getNumImages());
 
 	for (u32 imageIndex = 0; imageIndex < m_core->getNumImages(); imageIndex++)

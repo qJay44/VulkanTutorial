@@ -21,6 +21,7 @@ public:
   void createTexture2D(const fspath& path, VulkanTexture* tex);
   void createTextureFromData(const void* pixels, VkFormat format, VkExtent3D imageExtent, VulkanTexture* tex, bool isCubemap);
   void createTextureCubemap(const fspath& path, VulkanTexture* tex);
+  VulkanBufferAndMemory createSSBO(const void* data, size_t size);
 
   VkDevice& getDevice();
   u32 getNumImages() const;

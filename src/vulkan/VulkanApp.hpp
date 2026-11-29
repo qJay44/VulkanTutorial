@@ -31,13 +31,13 @@ private:
   u32 m_numImages = 0;
   VulkanShader m_vs;
   VulkanShader m_fs;
-  VulkanGraphicsPipeline2* m_pipeline = nullptr;
+  VulkanGraphicsPipeline3* m_pipeline = nullptr;
   VulkanSkybox m_skybox;
   struct {
     std::vector<VkCommandBuffer> withGui;
     std::vector<VkCommandBuffer> withoutGui;
   } m_cmdBufs;
-  VulkanModel m_model;
+  VulkanModel m_model{true};
   std::vector<VulkanBufferAndMemory> m_uniformBuffers;
 
   ImGuiRenderer m_gui;
