@@ -4,13 +4,19 @@
 
 namespace lve {
 
+namespace {
+
+size_t AlignUpToMultiple(size_t size, size_t alignment) {
+  return ((size + alignment - 1) / alignment) * alignment;
+}
+
+} // namespace
+
 #define UNIFORM_BUFFER_SIZE sizeof(glm::mat4)
 
 VulkanModel::VulkanModel(bool isDescriptorIndexing) : m_isDescriptorIndexing(isDescriptorIndexing) {}
 
-void VulkanModel::init(VulkanCore* core) {
-  m_core = core;
-}
+void VulkanModel::init(VulkanCore* core) { m_core = core; }
 
 void VulkanModel::createDescriptorSets(VulkanGraphicsPipeline2& pipeline) {
 	u32 numSubmeshes = m_meshes.size();
@@ -77,43 +83,55 @@ void VulkanModel::recordCommandBuffer(VkCommandBuffer cmdBuf, VulkanGraphicsPipe
 	}
 }
 
-void VulkanModel::addTexture(VulkanTexture* tex) {
-  u32 numSubmeshes = m_meshes.size();
+void VulkanModel::createBuffers(std::vector<Vertex>& vertices, std::vector<u32>& indices) {
+  size_t numSubmeshes = m_alignedMeshes.size();
+  size_t vertexBufferSize = m_alignedMeshes.back().vertexBufferOffset + m_alignedMeshes.back().vertexBufferRange;
+  size_t indexBufferSize = m_alignedMeshes.back().indexBufferOffset + m_alignedMeshes.back().indexBufferRange;
+
+  auto* alignedVertices = (char*)malloc(vertexBufferSize);
+  auto* alignedIndices = (char*)malloc(indexBufferSize);
+  auto* srcVertices = (char*)vertices.data();
+  auto* srcIndices = (char*)indices.data();
 
 	for (u32 submeshIndex = 0; submeshIndex < numSubmeshes; submeshIndex++) {
-		m_meshes[submeshIndex].materialIndex = m_materials.size();
-    m_materials.push_back({.diffuse = tex});
+    size_t srcOffset = m_meshes[submeshIndex].baseVertex * m_vertexSize;
+    char* src = srcVertices + srcOffset;
+    char* dst = alignedVertices + m_alignedMeshes[submeshIndex].vertexBufferOffset;
+    size_t size = m_alignedMeshes[submeshIndex].vertexBufferRange;
+    memcpy(dst, src, size);
+
+    srcOffset = m_meshes[submeshIndex].baseIndex * sizeof(u32);
+    src = srcIndices + srcOffset;
+    dst = alignedIndices + m_alignedMeshes[submeshIndex].indexBufferOffset;
+    size = m_alignedMeshes[submeshIndex].indexBufferRange;
+    memcpy(dst, src, size);
   }
-}
 
-void VulkanModel::addMesh(std::vector<Vertex>& vertices, std::vector<u32>& indices) {
-  m_meshes.push_back({
-    .numIndices = (u32)indices.size(),
-    .numVertices = (u32)vertices.size(),
-  });
-
-	m_vb = m_core->createVertexBuffer(vertices.data(), sizeof(vertices[0]) * vertices.size());
-	m_ib = m_core->createVertexBuffer(indices.data(), sizeof(indices[0]) * indices.size());
+	m_vb = m_core->createVertexBuffer(alignedVertices, vertexBufferSize);
+	m_ib = m_core->createVertexBuffer(alignedIndices, indexBufferSize);
 
 	m_core->createUniformBuffers(m_uniformBuffers, UNIFORM_BUFFER_SIZE * m_meshes.size());
 
-	m_vertexSize = sizeof(Vertex);
+  free(alignedVertices);
+  free(alignedIndices);
 }
 
-// Avoiding assimp...
-void VulkanModel::build() {
+void VulkanModel::createMetadata() {
   if (!m_isDescriptorIndexing)
-    error("[VulkanModel::build] Trying to build SSBO without the flag");
+    return;
 
   struct MetaData {
-    u32 materialIndex = 0;
+    int materialIndex = 0;
     u32 baseIndex = 0;
     u32 numIndices = 0;
     u32 baseVertex = 0;
   };
+  static_assert(sizeof(MetaData) % 16 == 0);
 
-  std::vector<MetaData> metaDatas(m_meshes.size());
-  for (size_t i = 0; i < m_meshes.size(); i++) {
+  u32 numSubmeshes = m_alignedMeshes.size();
+  std::vector<MetaData> metaDatas(numSubmeshes);
+
+  for (u32 i = 0; i < numSubmeshes; i++) {
     metaDatas[i].materialIndex = m_meshes[i].materialIndex;
     metaDatas[i].baseIndex = m_meshes[i].baseIndex;
     metaDatas[i].numIndices = m_meshes[i].numIndices;
@@ -147,42 +165,104 @@ void VulkanModel::destroy() {
 		ubo.destroy(m_core->getDevice());
 }
 
+Texture* VulkanModel::allocateTexture2D() {
+  return new VulkanTexture(m_core);
+}
+
+void VulkanModel::populateBuffers(std::vector<Vertex>& vertices, std::vector<u32>& indices) {
+  dprint("Populating buffers with [{}] vertices and [{}] indices", vertices.size(), indices.size());
+
+  m_vertexSize = sizeof(Vertex);
+  updateAlignedMeshesArray();
+  createBuffers(vertices, indices);
+  createMetadata();
+}
+
+void VulkanModel::updateAlignedMeshesArray() {
+	VkDeviceSize alignment = m_core->getPhysicalDeviceLimits().minStorageBufferOffsetAlignment;
+
+	size_t numSubmeshes = m_meshes.size();
+
+	m_alignedMeshes.resize(numSubmeshes);
+
+	size_t baseVertexOffset = 0;
+	size_t baseIndexOffset = 0;
+
+	for (u32 submeshIndex = 0; submeshIndex < numSubmeshes; submeshIndex++) {
+		m_alignedMeshes[submeshIndex].vertexBufferOffset = baseVertexOffset;
+		m_alignedMeshes[submeshIndex].vertexBufferRange = m_meshes[submeshIndex].numVertices * m_vertexSize;
+
+		baseVertexOffset += m_alignedMeshes[submeshIndex].vertexBufferRange;
+		baseVertexOffset = AlignUpToMultiple(baseVertexOffset, alignment);
+
+		m_alignedMeshes[submeshIndex].indexBufferOffset = baseIndexOffset;
+		m_alignedMeshes[submeshIndex].indexBufferRange = m_meshes[submeshIndex].numIndices * sizeof(u32);
+
+		baseIndexOffset += m_alignedMeshes[submeshIndex].indexBufferRange;
+		baseIndexOffset = AlignUpToMultiple(baseIndexOffset, alignment);
+	}
+}
+
 void VulkanModel::updateModelDesc(ModelDesc& md) {
-	md.m_vb = m_vb.m_buffer;
-	md.m_ib = m_ib.m_buffer;
+  using enum CoreMaterial::TextureType;
+
+  md.m_vb = m_vb.m_buffer;
+  md.m_ib = m_ib.m_buffer;
   md.m_metaData = m_metaData.m_buffer;
 	md.m_uniforms.resize(m_core->getNumImages());
 
 	for (u32 imageIndex = 0; imageIndex < m_core->getNumImages(); imageIndex++)
-		md.m_uniforms[imageIndex] = m_uniformBuffers[imageIndex].m_buffer;
+    md.m_uniforms[imageIndex] = m_uniformBuffers[imageIndex].m_buffer;
 
-	md.m_materials.resize(m_meshes.size());
+  if (m_isDescriptorIndexing) {
+    md.m_materials.resize(m_materials.size());
+
+    for (size_t i = 0; i < m_materials.size(); i++) {
+      if (m_materials[i].textures[TextureType_Base]) {
+        auto* diffuseTex = static_cast<VulkanTexture*>(m_materials[i].textures[TextureType_Base]);
+        assert(diffuseTex->m_core);
+
+        md.m_materials[i].m_sampler = diffuseTex->m_sampler;
+        md.m_materials[i].m_imageView = diffuseTex->m_imageView;
+      } else {
+        error("No diffuse texture in material [{}]", i);
+      }
+    }
+  } else {
+    md.m_materials.resize(m_meshes.size());
+  }
+
 	md.m_ranges.resize(m_meshes.size());
 
 	u32 numSubmeshes = m_meshes.size();
 
 	for (u32 submeshIndex = 0; submeshIndex < numSubmeshes; submeshIndex++) {
-		int materialIndex = m_meshes[submeshIndex].materialIndex;
+    if (!m_isDescriptorIndexing) {
+      int materialIndex = m_meshes[submeshIndex].materialIndex;
 
-		if (materialIndex >= 0 && m_materials[materialIndex].diffuse) {
-			VulkanTexture* pDiffuse = m_materials[materialIndex].diffuse;
-			md.m_materials[submeshIndex].m_sampler = pDiffuse->m_sampler;
-			md.m_materials[submeshIndex].m_imageView = pDiffuse->m_imageView;
-		} else {
-			error("No diffuse texture in material [{}]", materialIndex);
-		}
+      if (materialIndex >= 0 && m_materials[materialIndex].textures[TextureType_Base]) {
+        auto* diffuseTex = (VulkanTexture*)m_materials[materialIndex].textures[TextureType_Base];
+        md.m_materials[submeshIndex].m_sampler = diffuseTex->m_sampler;
+        md.m_materials[submeshIndex].m_imageView = diffuseTex->m_imageView;
+      } else {
+        error("No diffuse texture in material [{}]", materialIndex);
+      }
+    }
 
-		size_t offset = m_meshes[submeshIndex].baseVertex  * m_vertexSize;
-		size_t range  = m_meshes[submeshIndex].numVertices * m_vertexSize;
-		md.m_ranges[submeshIndex].m_vbRange = { .m_offset = offset, .m_range = range };
+		md.m_ranges[submeshIndex].m_vbRange = {
+      .m_offset = m_alignedMeshes[submeshIndex].vertexBufferOffset,
+      .m_range = m_alignedMeshes[submeshIndex].vertexBufferRange,
+    };
 
-		offset = m_meshes[submeshIndex].baseIndex  * sizeof(u32);
-		range  = m_meshes[submeshIndex].numIndices * sizeof(u32);
-		md.m_ranges[submeshIndex].m_ibRange = { .m_offset = offset, .m_range = range };
+		md.m_ranges[submeshIndex].m_ibRange = {
+      .m_offset = m_alignedMeshes[submeshIndex].indexBufferOffset,
+      .m_range = m_alignedMeshes[submeshIndex].indexBufferRange,
+    };
 
-		offset = submeshIndex * UNIFORM_BUFFER_SIZE;
-		range = UNIFORM_BUFFER_SIZE;
-		md.m_ranges[submeshIndex].m_uniformRange = { .m_offset = offset, .m_range = range };
+		md.m_ranges[submeshIndex].m_uniformRange = {
+      .m_offset = submeshIndex * UNIFORM_BUFFER_SIZE,
+      .m_range = UNIFORM_BUFFER_SIZE,
+    };
 	}
 }
 

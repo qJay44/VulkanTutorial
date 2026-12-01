@@ -69,7 +69,7 @@ void VulkanSkybox::destroy() {
   m_vs.destroy(device);
   m_fs.destroy(device);
 
-  m_texCubemap->destroy(device);
+  m_texCubemap->destroy();
   delete m_texCubemap;
   delete m_pipeline;
 }

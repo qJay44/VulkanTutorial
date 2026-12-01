@@ -1,7 +1,11 @@
 #version 460
 
 layout(location = 0) out vec2 v_uv;
-layout(location = 1) out flat uint v_materialIndex;
+layout(location = 1) out vec3 v_normal;
+layout(location = 2) out vec3 v_tangent;
+layout(location = 3) out vec3 v_bitangent;
+layout(location = 4) out vec4 v_color;
+layout(location = 5) out flat int v_materialIndex;
 
 struct Vertex {
   float x, y, z;
@@ -9,10 +13,11 @@ struct Vertex {
   float normalX, normalY, normalZ;
   float tangentX, tangentY, tangentZ;
   float bitangentX, bitangentY, bitangentZ;
+  float colorR, colorG, colorB, colorA;
 };
 
 struct MetaData {
-  uint materialIndex;
+  int materialIndex;
   uint baseIndex;
   uint numIndices;
   uint baseVertex;
@@ -39,11 +44,17 @@ void main() {
   MetaData md = ssbo_metas.metas[drawId];
   uint idx = ssbo_indices.data[gl_VertexIndex];
   Vertex vert = ssbo_vertices.data[idx];
+
+  // Don't forget: this is local pos, without applied world matrix (trans * rot * scale), which is a part of WVP right now
   vec3 pos = vec3(vert.x, vert.y, vert.z);
 
   gl_Position = ubo_matrices.WVP * vec4(pos, 1.f);
 
   v_uv = vec2(vert.u, vert.v);
+  v_normal = vec3(vert.normalX, vert.normalY, vert.normalZ);
+  v_tangent = vec3(vert.tangentX, vert.tangentY, vert.tangentZ);
+  v_bitangent = vec3(vert.bitangentX, vert.bitangentY, vert.bitangentZ);
+  v_color = vec4(vert.colorR, vert.colorG, vert.colorB, vert.colorA);
   v_materialIndex = md.materialIndex;
 }
 

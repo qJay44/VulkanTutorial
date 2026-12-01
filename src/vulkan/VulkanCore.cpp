@@ -188,6 +188,10 @@ const VkImageView &VulkanCore::getDepthImageView(u32 index) const {
   return m_depthImages[index].m_imageView;
 }
 
+const VkPhysicalDeviceLimits& VulkanCore::getPhysicalDeviceLimits() const {
+  return m_physDevices.selected().m_devProps.limits;
+}
+
 VulkanQueue* VulkanCore::getQueue() {
   return &m_queue;
 }
@@ -261,10 +265,12 @@ VulkanBufferAndMemory VulkanCore::createUniformBuffer(size_t size) {
   return VulkanBufferAndMemory::createBuffer(m_device, m_physDevices.selected().m_memProps, size, usage, memProps);
 }
 
-void VulkanCore::createTexture2D(const fspath& path, VulkanTexture* tex) {
+void VulkanCore::createTexture2D(const fspath& path, VulkanTexture* tex, VkFormat format) {
   int imageWidth = 0;
   int imageHeight = 0;
   int imageChannels = 0;
+
+  stbi_set_flip_vertically_on_load(true);
 
   // Step 1: load the image pixels
   stbi_uc* pixels = stbi_load(path.string().c_str(), &imageWidth, &imageHeight, &imageChannels, STBI_rgb_alpha);
@@ -278,7 +284,6 @@ void VulkanCore::createTexture2D(const fspath& path, VulkanTexture* tex) {
   };
 
   // Step 2: create the image object and populate it with pixels
-  VkFormat format = VK_FORMAT_R8G8B8A8_SRGB;
   createTextureImageFromData(tex, pixels, imageExtent, format, false);
 
   // Step 3: release the image pixels
@@ -318,6 +323,7 @@ void VulkanCore::createTextureCubemap(const fspath& path, VulkanTexture* tex) {
   int imageHeight = 0;
   int imageChannels = 0;
 
+  stbi_set_flip_vertically_on_load(false);
   stbi_uc* pixels = stbi_load(path.string().c_str(), &imageWidth, &imageHeight, &imageChannels, STBI_rgb_alpha);
   if (!pixels)
     error("[VulkanCore::createCubemapTexture] Can't load [{}]", path.string());
@@ -682,7 +688,7 @@ void VulkanCore::createDepthResources() {
 
 void VulkanCore::destroyDepthResources() {
   for (VulkanTexture& img : m_depthImages)
-    img.destroy(m_device);
+    img.destroy();
   dprint("Destroyed depth resources");
 }
 

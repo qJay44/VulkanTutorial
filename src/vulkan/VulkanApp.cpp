@@ -154,43 +154,8 @@ void VulkanApp::createShaders() {
 }
 
 void VulkanApp::createModel() {
-  m_texDebug = new VulkanTexture(&m_core);
   m_model.init(&m_core);
-  loadVertexBuffer();
-  loadTexture();
-  m_model.build();
-
-  m_model.createDescriptorSets(*m_pipeline);
-}
-
-void VulkanApp::loadVertexBuffer() {
-  std::vector<VulkanModel::Vertex> vertices = {
-    {{-1.0f, -1.0f,  0.0f}, {0.f, 1.f}, {}, {}, {}},
-    {{ 1.0f, -1.0f,  0.0f}, {1.f, 1.f}, {}, {}, {}},
-    {{ 1.0f,  1.0f,  0.0f}, {1.f, 0.f}, {}, {}, {}},
-    {{-1.0f,  1.0f,  0.0f}, {0.f, 0.f}, {}, {}, {}},
-
-    {{-1.0f, -1.0f,  5.0f}, {0.f, 1.f}, {}, {}, {}},
-    {{ 1.0f, -1.0f,  5.0f}, {1.f, 1.f}, {}, {}, {}},
-    {{ 1.0f,  1.0f,  5.0f}, {1.f, 0.f}, {}, {}, {}},
-    {{-1.0f,  1.0f,  5.0f}, {0.f, 0.f}, {}, {}, {}},
-  };
-
-  std::vector<u32> indices = {
-    1, 0, 2,
-    3, 2, 0,
-
-    5, 4, 6,
-    7, 6, 4
-  };
-
-  m_model.addMesh(vertices, indices);
-  dprint("Created vertex buffer");
-}
-
-void VulkanApp::loadTexture() {
-  m_texDebug->load("res/tex/debug/uvChecker.jpg");
-  m_model.addTexture(m_texDebug);
+  m_model.loadAssimp("res/models/dragon/scene.gltf");
 }
 
 void VulkanApp::createPipeline(GLFWwindow* window) {
@@ -222,6 +187,7 @@ void VulkanApp::allocateCommandBuffers() {
 }
 
 void VulkanApp::recordCommandBuffersGeneral() {
+  m_model.createDescriptorSets(*m_pipeline);
   recordCommandBuffers(false, m_cmdBufs.withGui);
   recordCommandBuffers(true, m_cmdBufs.withoutGui);
 }
@@ -293,9 +259,11 @@ void VulkanApp::updateCameraInput(float dt) {
 
 void VulkanApp::updateUniformBuffers(u32 imageIndex) {
   static float foo = 0.f;
-  mat4 rotate = glm::rotate(mat4(1.f), glm::radians(foo), glm::normalize(vec3(0.f, 0.f, 1.f)));
+  mat4 translate{1.f};
+  mat4 rotate = glm::rotate(mat4(1.f), glm::radians(foo), glm::normalize(vec3(0.f, 1.f, 0.f)));
+  mat4 scale  = glm::scale(mat4(1.f), vec3(0.01f));
   mat4 world{1.f};
-  world = rotate;
+  world = translate * rotate * scale;
 
   mat4 vp = m_camera.proj * m_camera.view;
   mat4 vp_NoTranslate = m_camera.proj * mat4(mat3(m_camera.view));
@@ -333,8 +301,6 @@ void VulkanApp::destroyPipeline() {
 
 void VulkanApp::destroyModel() {
   m_model.destroy();
-  m_texDebug->destroy(m_device);
-  delete m_texDebug;
   dprint("Destroyed model");
 }
 

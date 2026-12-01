@@ -1,8 +1,10 @@
 #pragma once
 
+#include "../model/Texture.hpp"
+
 namespace lve {
 
-struct VulkanTexture {
+struct VulkanTexture : public Texture {
   VulkanTexture(class VulkanCore* core);
 
   VulkanCore* m_core = nullptr;
@@ -11,10 +13,11 @@ struct VulkanTexture {
   VkDeviceMemory m_mem    = VK_NULL_HANDLE;
   VkSampler m_sampler     = VK_NULL_HANDLE;
 
-  void load(const fspath& path);
-  void load(u32 bufferSize, void* data);
+  void load(const void* data, size_t dataSize, bool isSRGB) override;
+  void load(const fspath& path, bool isSRGB) override;
+  void destroy() override;
+
   void loadEctCubemap(const fspath& path);
-  void destroy(VkDevice device);
 };
 
 } // namespace lve

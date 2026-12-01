@@ -15,7 +15,7 @@ struct VulkanMesh {
     m_vb.destroy(device);
 
     if (m_tex) {
-      m_tex->destroy(device);
+      m_tex->destroy();
       delete m_tex; m_tex = nullptr;
     }
   }

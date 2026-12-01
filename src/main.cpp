@@ -1,5 +1,7 @@
 #include "vulkan/VulkanApp.hpp"
 
+#include <assimp/DefaultLogger.hpp>
+
 int main() {
   if (!glfwInit())
     error("[main.cpp] Can't initialize GLFW");

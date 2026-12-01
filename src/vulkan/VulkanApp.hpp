@@ -43,19 +43,12 @@ private:
   ImGuiRenderer m_gui;
   bool m_showGui = true;
 
-  VulkanTexture* m_texDebug = nullptr;
-
   Camera m_camera{};
   bool m_cursorEnabled = false;
 
 private:
   void createShaders();
-
-  // Group
   void createModel();
-  void loadVertexBuffer();
-  void loadTexture();
-
   void createPipeline(GLFWwindow* window);
   void createSkybox(const fspath& path);
 

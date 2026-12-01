@@ -18,7 +18,7 @@ public:
   VulkanBufferAndMemory createVertexBuffer(const void* vertices, size_t size);
   void createUniformBuffers(std::vector<VulkanBufferAndMemory>& ubos, size_t size);
   VulkanBufferAndMemory createUniformBuffer(size_t size);
-  void createTexture2D(const fspath& path, VulkanTexture* tex);
+  void createTexture2D(const fspath& path, VulkanTexture* tex, VkFormat format);
   void createTextureFromData(const void* pixels, VkFormat format, VkExtent3D imageExtent, VulkanTexture* tex, bool isCubemap);
   void createTextureCubemap(const fspath& path, VulkanTexture* tex);
   VulkanBufferAndMemory createSSBO(const void* data, size_t size);
@@ -31,6 +31,7 @@ public:
   const VkImage& getImage(u32 index) const;
   const VkImageView& getImageView(u32 index) const;
   const VkImageView& getDepthImageView(u32 index) const;
+  const VkPhysicalDeviceLimits& getPhysicalDeviceLimits() const;
   VulkanQueue* getQueue();
   u32 getQueueFamily() const;
   VkExtent2D getFramebufferSize() const;

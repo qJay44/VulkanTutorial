@@ -5,20 +5,16 @@
 
 namespace lve {
 
-VulkanTexture::VulkanTexture(class VulkanCore *core) : m_core(core) {}
-
-void VulkanTexture::load(const fspath& path) {
-  assert(m_core);
-  m_core->createTexture2D(path, this);
+VulkanTexture::VulkanTexture(class VulkanCore *core) : m_core(core) {
 }
 
-void VulkanTexture::load(u32 bufferSize, void* data) {
+void VulkanTexture::load(const void* data, size_t dataSize, bool isSRGB) {
   assert(m_core);
 
   int imgWidth, imgHeight, imgChannels;
-  void* pixels = stbi_load_from_memory((const stbi_uc*)data, bufferSize, &imgWidth, &imgHeight, &imgChannels, 0);
+  void* pixels = stbi_load_from_memory((const stbi_uc*)data, dataSize, &imgWidth, &imgHeight, &imgChannels, 0);
 
-  VkFormat format = VK_FORMAT_R8G8B8A8_SRGB;
+  VkFormat format = isSRGB ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM;
   VkExtent3D imageExtent{
     .width = static_cast<u32>(imgWidth),
     .height = static_cast<u32>(imgHeight),
@@ -28,12 +24,15 @@ void VulkanTexture::load(u32 bufferSize, void* data) {
   m_core->createTextureFromData(pixels, format, imageExtent, this, false);
 }
 
-void VulkanTexture::loadEctCubemap(const fspath& path) {
+void VulkanTexture::load(const fspath& path, bool isSRGB) {
   assert(m_core);
-  m_core->createTextureCubemap(path, this);
+  VkFormat format = isSRGB ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM;
+  m_core->createTexture2D(path, this, format);
 }
 
-void VulkanTexture::destroy(VkDevice device) {
+void VulkanTexture::destroy() {
+  VkDevice device = m_core->getDevice();
+
   if (m_sampler   != VK_NULL_HANDLE) vkDestroySampler(device, m_sampler, nullptr);
   if (m_imageView != VK_NULL_HANDLE) vkDestroyImageView(device, m_imageView, nullptr);
   if (m_image     != VK_NULL_HANDLE) vkDestroyImage(device, m_image, nullptr);
@@ -43,6 +42,11 @@ void VulkanTexture::destroy(VkDevice device) {
   m_imageView = VK_NULL_HANDLE;
   m_image     = VK_NULL_HANDLE;
   m_mem       = VK_NULL_HANDLE;
+}
+
+void VulkanTexture::loadEctCubemap(const fspath& path) {
+  assert(m_core);
+  m_core->createTextureCubemap(path, this);
 }
 
 } // namespace lve

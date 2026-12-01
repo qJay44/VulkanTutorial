@@ -9,14 +9,12 @@ set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/Run)
 
 project(MyProject VERSION 1.0)
 
-# ===== Vulkan ==================================================== #
+# ===== System packages =========================================== #
 
 find_package(Vulkan REQUIRED) # SPIRV-Tools seems not to be needed
 find_package(glslang REQUIRED)
-
-# ===== GLFW ====================================================== #
-
 find_package(glfw3 REQUIRED)
+find_package(assimp REQUIRED)
 
 # ===== ImGui (GLFW with OpenGL) ================================== #
 
@@ -70,6 +68,7 @@ target_link_libraries(${PROJECT_NAME} PRIVATE
   glslang::SPIRV
   glslang::glslang-default-resource-limits
   glfw
+  assimp::assimp
   ImGui_GLFW_Vulkan
   Utils
 )
