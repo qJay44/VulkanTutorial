@@ -2,7 +2,6 @@
 
 #include "../Camera.hpp"
 #include "VulkanCore.hpp"
-#include "VulkanGraphicsPipeline2.hpp"
 #include "VulkanModel.hpp"
 #include "VulkanQueue.hpp"
 #include "VulkanShader.hpp"
