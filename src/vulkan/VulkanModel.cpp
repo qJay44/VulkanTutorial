@@ -40,6 +40,19 @@ void VulkanModel::createDescriptorSets(VulkanGraphicsPipeline3& pipeline) {
 	pipeline.updateDescriptorSets(md, m_descriptorSets, m_textureDescriptorSet);
 }
 
+void VulkanModel::createDescriptorSets(VulkanGraphicsPipeline4& pipeline) {
+  assert(m_isDescriptorIndexing);
+
+  m_descriptorSets.resize(1);
+	pipeline.allocateDescriptorSets(m_descriptorSets[0]);
+
+	ModelDesc md;
+
+	updateModelDesc(md);
+
+	pipeline.updateDescriptorSets(md, m_descriptorSets[0]);
+}
+
 void VulkanModel::recordCommandBuffer(VkCommandBuffer cmdBuf, VulkanGraphicsPipeline2& pipeline, u32 imageIndex) {
 	u32 instanceCount = 1;
 	u32 firstInstance = 0;
@@ -83,62 +96,20 @@ void VulkanModel::recordCommandBuffer(VkCommandBuffer cmdBuf, VulkanGraphicsPipe
 	}
 }
 
-void VulkanModel::createBuffers(std::vector<Vertex>& vertices, std::vector<u32>& indices) {
-  size_t numSubmeshes = m_alignedMeshes.size();
-  size_t vertexBufferSize = m_alignedMeshes.back().vertexBufferOffset + m_alignedMeshes.back().vertexBufferRange;
-  size_t indexBufferSize = m_alignedMeshes.back().indexBufferOffset + m_alignedMeshes.back().indexBufferRange;
+void VulkanModel::recordCommandBuffer(VkCommandBuffer cmdBuf, VulkanGraphicsPipeline4& pipeline, u32 imageIndex) {
+  vkCmdBindDescriptorSets(cmdBuf, VK_PIPELINE_BIND_POINT_GRAPHICS,
+              pipeline.getPipelineLayout(),
+              0,     // firstSet
+              1,     // descriptorSetCount
+              &m_descriptorSets[0][imageIndex],
+              0,	   // dynamicOffsetCount
+              NULL); // pDynamicOffsets
 
-  auto* alignedVertices = (char*)malloc(vertexBufferSize);
-  auto* alignedIndices = (char*)malloc(indexBufferSize);
-  auto* srcVertices = (char*)vertices.data();
-  auto* srcIndices = (char*)indices.data();
-
-	for (u32 submeshIndex = 0; submeshIndex < numSubmeshes; submeshIndex++) {
-    size_t srcOffset = m_meshes[submeshIndex].baseVertex * m_vertexSize;
-    char* src = srcVertices + srcOffset;
-    char* dst = alignedVertices + m_alignedMeshes[submeshIndex].vertexBufferOffset;
-    size_t size = m_alignedMeshes[submeshIndex].vertexBufferRange;
-    memcpy(dst, src, size);
-
-    srcOffset = m_meshes[submeshIndex].baseIndex * sizeof(u32);
-    src = srcIndices + srcOffset;
-    dst = alignedIndices + m_alignedMeshes[submeshIndex].indexBufferOffset;
-    size = m_alignedMeshes[submeshIndex].indexBufferRange;
-    memcpy(dst, src, size);
-  }
-
-	m_vb = m_core->createVertexBuffer(alignedVertices, vertexBufferSize);
-	m_ib = m_core->createVertexBuffer(alignedIndices, indexBufferSize);
-
-	m_core->createUniformBuffers(m_uniformBuffers, UNIFORM_BUFFER_SIZE * m_meshes.size());
-
-  free(alignedVertices);
-  free(alignedIndices);
-}
-
-void VulkanModel::createMetadata() {
-  if (!m_isDescriptorIndexing)
-    return;
-
-  struct MetaData {
-    int materialIndex = 0;
-    u32 baseIndex = 0;
-    u32 numIndices = 0;
-    u32 baseVertex = 0;
-  };
-  static_assert(sizeof(MetaData) % 16 == 0);
-
-  u32 numSubmeshes = m_alignedMeshes.size();
-  std::vector<MetaData> metaDatas(numSubmeshes);
-
-  for (u32 i = 0; i < numSubmeshes; i++) {
-    metaDatas[i].materialIndex = m_meshes[i].materialIndex;
-    metaDatas[i].baseIndex = m_meshes[i].baseIndex;
-    metaDatas[i].numIndices = m_meshes[i].numIndices;
-    metaDatas[i].baseVertex = m_meshes[i].baseVertex;
-  }
-
-  m_metaData = m_core->createSSBO(metaDatas.data(), metaDatas.size() * sizeof(MetaData));
+  vkCmdDrawIndirect(cmdBuf,
+    m_indirectBuffer.m_buffer,
+    0,                                 // offset inside the indirect buffer
+    static_cast<u32>(m_meshes.size()), // number of VkDrawIndirectCommand
+    sizeof(VkDrawIndirectCommand));    // stride between VkDrawIndirectCommand elements
 }
 
 void VulkanModel::update(u32 imageIndex, const mat4& transformation) {
@@ -159,6 +130,7 @@ const VulkanBufferAndMemory* VulkanModel::getIB() const { return &m_ib; }
 void VulkanModel::destroy() {
 	m_vb.destroy(m_core->getDevice());
 	m_ib.destroy(m_core->getDevice());
+	m_indirectBuffer.destroy(m_core->getDevice());
 	m_metaData.destroy(m_core->getDevice());
 
 	for (VulkanBufferAndMemory& ubo : m_uniformBuffers)
@@ -175,7 +147,6 @@ void VulkanModel::populateBuffers(std::vector<Vertex>& vertices, std::vector<u32
   m_vertexSize = sizeof(Vertex);
   updateAlignedMeshesArray();
   createBuffers(vertices, indices);
-  createMetadata();
 }
 
 void VulkanModel::updateAlignedMeshesArray() {
@@ -201,6 +172,89 @@ void VulkanModel::updateAlignedMeshesArray() {
 		baseIndexOffset += m_alignedMeshes[submeshIndex].indexBufferRange;
 		baseIndexOffset = AlignUpToMultiple(baseIndexOffset, alignment);
 	}
+}
+
+
+void VulkanModel::createBuffers(std::vector<Vertex>& vertices, std::vector<u32>& indices) {
+  // The size of the buffer can be calculated by taking the offset of the last segment
+  // and adding its size
+  size_t numSubmeshes = m_alignedMeshes.size();
+  size_t vertexBufferSize = m_alignedMeshes.back().vertexBufferOffset + m_alignedMeshes.back().vertexBufferRange;
+  size_t indexBufferSize = m_alignedMeshes.back().indexBufferOffset + m_alignedMeshes.back().indexBufferRange;
+
+  // Allocate a temporary buffer to which the segments will
+  // be copied in an aligned fashion and use that to create the actual vertex buffer.
+  // Remember to deallocate the temp buffer at the end.
+  auto* alignedVertices = (char*)malloc(vertexBufferSize);
+  auto* alignedIndices = (char*)malloc(indexBufferSize);
+  auto* srcVertices = (char*)vertices.data();
+  auto* srcIndices = (char*)indices.data();
+
+  // Copy the segments from the non aligned offesets to the aligned offsets
+  // in the temporary buffer
+	for (u32 submeshIndex = 0; submeshIndex < numSubmeshes; submeshIndex++) {
+    size_t srcOffset = m_meshes[submeshIndex].baseVertex * m_vertexSize;
+    char* src = srcVertices + srcOffset;
+    char* dst = alignedVertices + m_alignedMeshes[submeshIndex].vertexBufferOffset;
+    size_t size = m_alignedMeshes[submeshIndex].vertexBufferRange;
+    memcpy(dst, src, size);
+
+    srcOffset = m_meshes[submeshIndex].baseIndex * sizeof(u32);
+    src = srcIndices + srcOffset;
+    dst = alignedIndices + m_alignedMeshes[submeshIndex].indexBufferOffset;
+    size = m_alignedMeshes[submeshIndex].indexBufferRange;
+    memcpy(dst, src, size);
+  }
+
+	m_vb = m_core->createVertexBuffer(alignedVertices, vertexBufferSize);
+	m_ib = m_core->createVertexBuffer(alignedIndices, indexBufferSize);
+
+	m_core->createUniformBuffers(m_uniformBuffers, UNIFORM_BUFFER_SIZE * m_meshes.size());
+
+  free(alignedVertices);
+  free(alignedIndices);
+
+  if (m_isDescriptorIndexing) {
+    createMetadataBuffer();
+    createIndirectBuffer();
+  }
+}
+
+void VulkanModel::createMetadataBuffer() {
+  struct MetaData {
+    int materialIndex = 0;
+    u32 indexOffset = 0;
+    u32 numIndices = 0;
+    u32 vertexOffset = 0;
+  };
+  static_assert(sizeof(MetaData) % 16 == 0);
+
+  u32 numSubmeshes = m_alignedMeshes.size();
+  std::vector<MetaData> metaDatas(numSubmeshes);
+
+  for (u32 i = 0; i < numSubmeshes; i++) {
+    metaDatas[i].materialIndex = m_meshes[i].materialIndex;
+    metaDatas[i].indexOffset     = m_alignedMeshes[i].indexBufferOffset;
+    metaDatas[i].numIndices    = m_meshes[i].numIndices;
+    metaDatas[i].vertexOffset    = m_alignedMeshes[i].vertexBufferOffset;
+  }
+
+  m_metaData = m_core->createSSBO(metaDatas.data(), metaDatas.size() * sizeof(MetaData));
+}
+
+void VulkanModel::createIndirectBuffer() {
+  std::vector<VkDrawIndirectCommand> drawCommands(m_meshes.size());
+
+  for (u32 i = 0; i < drawCommands.size(); i++) {
+    drawCommands[i] = {
+      .vertexCount = m_meshes[i].numIndices, // Execute shader by the number of indices (related to gl_VertexIndex)
+      .instanceCount = 1,
+      .firstVertex = 0,
+      .firstInstance = i, // gl_BaseInstance
+    };
+  }
+
+  m_indirectBuffer = m_core->createIndirectBuffer(drawCommands.data(), drawCommands.size() * sizeof(VkDrawIndirectCommand));
 }
 
 void VulkanModel::updateModelDesc(ModelDesc& md) {

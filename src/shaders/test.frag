@@ -11,7 +11,7 @@ layout(location = 3) in vec3 v_bitangent;
 layout(location = 4) in vec4 v_color;
 layout(location = 5) in flat int v_materialIndex;
 
-layout(set = 1, binding = 0) uniform sampler2D u_textures[];
+layout(set = 0, binding = 2) uniform sampler2D u_textures[];
 
 vec4 textureBindless2D(uint idx, vec2 uv) {
   return texture(u_textures[nonuniformEXT(idx)], uv);

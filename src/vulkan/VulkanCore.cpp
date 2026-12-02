@@ -356,33 +356,11 @@ void VulkanCore::createTextureCubemap(const fspath& path, VulkanTexture* tex) {
 }
 
 VulkanBufferAndMemory VulkanCore::createSSBO(const void* data, size_t size) {
-	VkBufferUsageFlags usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
-	VkMemoryPropertyFlags memProps = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
-									 VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+  return createBufferInternal(VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, data, size);
+}
 
-  const auto& physDeviceMemProps = m_physDevices.selected().m_memProps;
-
-  auto stagingBuf = VulkanBufferAndMemory::createBuffer(m_device, physDeviceMemProps, size, usage, memProps);
-
-	void* mem = NULL;
-	VkDeviceSize offset = 0;
-	VkMemoryMapFlags flags = 0;
-	VkResult res = vkMapMemory(m_device, stagingBuf.m_mem, offset, stagingBuf.m_allocationSize, flags, &mem);
-	CHECK_VK_RESULT(res, "vkMapMemory");
-
-	memcpy(mem, data, size);
-
-	vkUnmapMemory(m_device, stagingBuf.m_mem);
-
-	usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
-	memProps = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
-	auto ssboBuf = VulkanBufferAndMemory::createBuffer(m_device, physDeviceMemProps, size, usage, memProps);
-
-  copyBufferToBuffer(stagingBuf.m_buffer, ssboBuf.m_buffer, size);
-
-	stagingBuf.destroy(m_device);
-
-	return ssboBuf;
+VulkanBufferAndMemory VulkanCore::createIndirectBuffer(const void* data, size_t size) {
+  return createBufferInternal(VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT, data, size);
 }
 
 VkFormat VulkanCore::getDepthFormat() const {
@@ -439,6 +417,36 @@ void VulkanCore::endDynamicRendering(VkCommandBuffer cmdBuf) {
 void VulkanCore::freeCommandBuffers(u32 count, const VkCommandBuffer *cmdBufs) {
   m_queue.waitIdle();
   vkFreeCommandBuffers(m_device, m_cmdBufPool, count, cmdBufs);
+}
+
+VulkanBufferAndMemory VulkanCore::createBufferInternal(VkBufferUsageFlagBits requestedUsage, const void* data, size_t size) {
+	VkBufferUsageFlags usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+	VkMemoryPropertyFlags memProps = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+									                 VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+
+  const auto& physDeviceMemProps = m_physDevices.selected().m_memProps;
+
+  auto stagingBuf = VulkanBufferAndMemory::createBuffer(m_device, physDeviceMemProps, size, usage, memProps);
+
+	void* mem = NULL;
+	VkDeviceSize offset = 0;
+	VkMemoryMapFlags flags = 0;
+	VkResult res = vkMapMemory(m_device, stagingBuf.m_mem, offset, stagingBuf.m_allocationSize, flags, &mem);
+	CHECK_VK_RESULT(res, "vkMapMemory");
+
+	memcpy(mem, data, size);
+
+	vkUnmapMemory(m_device, stagingBuf.m_mem);
+
+	usage = requestedUsage | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+	memProps = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
+	auto resultBuffer = VulkanBufferAndMemory::createBuffer(m_device, physDeviceMemProps, size, usage, memProps);
+
+  copyBufferToBuffer(stagingBuf.m_buffer, resultBuffer.m_buffer, size);
+
+	stagingBuf.destroy(m_device);
+
+	return resultBuffer;
 }
 
 void VulkanCore::populateInstanceVersion() {
@@ -582,6 +590,7 @@ void VulkanCore::createLogicalDevice() {
   VkPhysicalDeviceFeatures deviceFeatures{};
   deviceFeatures.geometryShader = VK_TRUE;
   deviceFeatures.tessellationShader = VK_TRUE;
+  deviceFeatures.multiDrawIndirect = VK_TRUE;
 
   VkPhysicalDeviceDescriptorIndexingFeatures descriptorSetIndexingFeatures{};
   descriptorSetIndexingFeatures.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_INDEXING_FEATURES;

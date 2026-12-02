@@ -3,6 +3,7 @@
 #include "VulkanBufferAndMemory.hpp"
 #include "VulkanGraphicsPipeline2.hpp"
 #include "VulkanGraphicsPipeline3.hpp"
+#include "VulkanGraphicsPipeline4.hpp"
 #include "model_desc.hpp"
 #include "VulkanTexture.hpp"
 #include "../model/CoreModel.hpp"
@@ -17,11 +18,13 @@ public:
 
 	void init(VulkanCore* core);
 
-	void createDescriptorSets(VulkanGraphicsPipeline2& Pipeline);
-	void createDescriptorSets(VulkanGraphicsPipeline3& Pipeline);
+	void createDescriptorSets(VulkanGraphicsPipeline2& pipeline);
+	void createDescriptorSets(VulkanGraphicsPipeline3& pipeline);
+	void createDescriptorSets(VulkanGraphicsPipeline4& pipeline);
 
 	void recordCommandBuffer(VkCommandBuffer cmdBuf, VulkanGraphicsPipeline2& pipeline, u32 imageIndex);
 	void recordCommandBuffer(VkCommandBuffer cmdBuf, VulkanGraphicsPipeline3& pipeline, u32 imageIndex);
+	void recordCommandBuffer(VkCommandBuffer cmdBuf, VulkanGraphicsPipeline4& pipeline, u32 imageIndex);
 
 	void update(u32 imageIndex, const mat4& transformation);
 
@@ -36,6 +39,7 @@ private:
 	VulkanBufferAndMemory m_vb;
 	VulkanBufferAndMemory m_ib;
 	VulkanBufferAndMemory m_metaData;
+	VulkanBufferAndMemory m_indirectBuffer;
 	std::vector<VulkanBufferAndMemory> m_uniformBuffers;
 	std::vector<std::vector<VkDescriptorSet>> m_descriptorSets;
   VkDescriptorSet m_textureDescriptorSet = VK_NULL_HANDLE;
@@ -58,7 +62,8 @@ private:
 
   void updateAlignedMeshesArray();
   void createBuffers(std::vector<Vertex>& vertices, std::vector<u32>& indices);
-  void createMetadata();
+  void createMetadataBuffer();
+  void createIndirectBuffer();
 
 	void updateModelDesc(ModelDesc& md);
 };

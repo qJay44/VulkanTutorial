@@ -159,7 +159,7 @@ void VulkanApp::createModel() {
 }
 
 void VulkanApp::createPipeline(GLFWwindow* window) {
-  m_pipeline = new VulkanGraphicsPipeline3(VulkanGraphicsPipeline3::PipelineDescriptor{
+  m_pipeline = new VulkanGraphicsPipeline4(VulkanGraphicsPipeline4::PipelineDescriptor{
     .device = m_device,
     .window = window,
     .vs = m_vs.shaderModule,

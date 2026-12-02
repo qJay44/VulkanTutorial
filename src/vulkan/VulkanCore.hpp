@@ -22,6 +22,7 @@ public:
   void createTextureFromData(const void* pixels, VkFormat format, VkExtent3D imageExtent, VulkanTexture* tex, bool isCubemap);
   void createTextureCubemap(const fspath& path, VulkanTexture* tex);
   VulkanBufferAndMemory createSSBO(const void* data, size_t size);
+  VulkanBufferAndMemory createIndirectBuffer(const void* data, size_t size);
 
   VkDevice& getDevice();
   u32 getNumImages() const;
@@ -69,6 +70,7 @@ private:
   friend class ImGuiRenderer;
 
 private:
+  VulkanBufferAndMemory createBufferInternal(VkBufferUsageFlagBits requestedUsage, const void* data, size_t size);
   void populateInstanceVersion();
 
   void createInstance(const std::string& appName);

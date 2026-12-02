@@ -16,11 +16,15 @@ struct Vertex {
   float colorR, colorG, colorB, colorA;
 };
 
+const uint NUM_FLOATS_IN_VERTEX_DATA = 3 + 2 + 3 + 3 + 3 + 3;
+const uint FLOAT_SIZE_IN_BYTES = 4;
+const uint INDEX_SIZE_IN_BYTES = 4;
+
 struct MetaData {
   int materialIndex;
-  uint baseIndex;
+  uint indexOffset;
   uint numIndices;
-  uint baseVertex;
+  uint vertexOffset;
 };
 
 layout(std430, set = 0, binding = 0) readonly buffer Vertices {
@@ -31,24 +35,28 @@ layout(set = 0, binding = 1) readonly buffer Indices {
   uint data[];
 } ssbo_indices;
 
-layout(set = 0, binding = 2) readonly uniform UniformBuffer {
-  mat4 WVP;
+layout(set = 0, binding = 3) readonly uniform UniformBuffer {
+  mat4 WVP[1024];
 } ubo_matrices;
 
-layout(std430, set = 1, binding = 1) readonly buffer MetaDatas {
+layout(std430, set = 0, binding = 4) readonly buffer MetaDatas {
   MetaData metas[];
 } ssbo_metas;
 
 void main() {
   uint drawId = uint(gl_BaseInstance);
   MetaData md = ssbo_metas.metas[drawId];
-  uint idx = ssbo_indices.data[gl_VertexIndex];
-  Vertex vert = ssbo_vertices.data[idx];
+
+  uint baseIndex = md.indexOffset / INDEX_SIZE_IN_BYTES;
+  uint idx = ssbo_indices.data[baseIndex + gl_VertexIndex];
+
+  uint baseVertex = md.vertexOffset / (NUM_FLOATS_IN_VERTEX_DATA * FLOAT_SIZE_IN_BYTES);
+  Vertex vert = ssbo_vertices.data[baseVertex + idx];
 
   // Don't forget: this is local pos, without applied world matrix (trans * rot * scale), which is a part of WVP right now
   vec3 pos = vec3(vert.x, vert.y, vert.z);
 
-  gl_Position = ubo_matrices.WVP * vec4(pos, 1.f);
+  gl_Position = ubo_matrices.WVP[drawId] * vec4(pos, 1.f);
 
   v_uv = vec2(vert.u, vert.v);
   v_normal = vec3(vert.normalX, vert.normalY, vert.normalZ);
