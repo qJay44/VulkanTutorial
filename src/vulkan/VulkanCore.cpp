@@ -137,71 +137,6 @@ void VulkanCore::init(const std::string& appName, GLFWwindow* window) {
   createDepthResources();
 }
 
-void VulkanCore::createCommandBufferPool() {
-  VkCommandPoolCreateInfo cmdPoolCreateInfo{
-    .sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
-    .pNext = nullptr,
-    .flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT,
-    .queueFamilyIndex = m_queueFamily
-  };
-
-  VkResult res = vkCreateCommandPool(m_device, &cmdPoolCreateInfo, nullptr, &m_cmdBufPool);
-  CHECK_VK_RESULT(res, "vkCreateCommandPool");
-  dprint("Created command buffer pool");
-}
-
-VkDevice& VulkanCore::getDevice() {
-  return m_device;
-}
-
-u32 VulkanCore::getNumImages() const {
-  return static_cast<u32>(m_images.size());
-}
-
-GLFWwindow* VulkanCore::getWindow() const {
-  return m_window;
-}
-
-const VkSwapchainKHR& VulkanCore::getSwapchain() const {
-  return m_swapchain;
-}
-
-const VkSurfaceFormatKHR& VulkanCore::getSwapchainSurfaceFormat() const {
-  return m_swapchainSurfaceFormat;
-}
-
-const VkImage& VulkanCore::getImage(u32 index) const {
-  if (index >= m_images.size())
-    error("[VulkanCore::getImage] Invalid image index: [{}], available images: [{}]", index, m_images.size());
-  return m_images[index];
-}
-
-const VkImageView& VulkanCore::getImageView(u32 index) const {
-  if (index >= m_imageViews.size())
-    error("[VulkanCore::getImageView] Invalid view image index: [{}], available view images: [{}]", index, m_imageViews.size());
-  return m_imageViews[index];
-}
-
-const VkImageView &VulkanCore::getDepthImageView(u32 index) const {
-  if (index >= m_depthImages.size())
-    error("[VulkanCore::getDepthImageView] Invalid view image index: [{}], available view images: [{}]", index, m_depthImages.size());
-  return m_depthImages[index].m_imageView;
-}
-
-const VkPhysicalDeviceLimits& VulkanCore::getPhysicalDeviceLimits() const {
-  return m_physDevices.selected().m_devProps.limits;
-}
-
-VulkanQueue* VulkanCore::getQueue() {
-  return &m_queue;
-}
-
-u32 VulkanCore::getQueueFamily() const { return m_queueFamily; }
-
-VkExtent2D VulkanCore::getFramebufferSize() const {
-  return utils::GetWindowExtent(m_window);
-}
-
 void VulkanCore::allocateCommandBuffers(u32 count, VkCommandBuffer* cmdBufs) {
   VkCommandBufferAllocateInfo cmdBufAllocInfo{
     .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
@@ -216,45 +151,12 @@ void VulkanCore::allocateCommandBuffers(u32 count, VkCommandBuffer* cmdBufs) {
   dprint("Command buffers created: [{}]", count);
 }
 
-VulkanBufferAndMemory VulkanCore::createVertexBuffer(const void* vertices, size_t size) {
-  // Step 1: create the staging buffer
-  VkBufferUsageFlags usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
-  VkMemoryPropertyFlags memProps = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
-                                   VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
-
-  VulkanBufferAndMemory stagingVertexBuffer = VulkanBufferAndMemory::createBuffer(m_device, m_physDevices.selected().m_memProps, size, usage, memProps);
-
-  // Step 2: map the memory of the stage buffer
-  void* mem = nullptr;
-  VkDeviceSize offest = 0;
-  VkMemoryMapFlags flags = 0;
-  VkResult res = vkMapMemory(m_device, stagingVertexBuffer.m_mem, offest, stagingVertexBuffer.m_allocationSize, flags, &mem);
-  CHECK_VK_RESULT(res, "vkMapMemory");
-
-  // Step 3: copy the vertices to the staging buffer
-  memcpy(mem, vertices, size);
-
-  // Step 4: unmap/release the mapped memory
-  vkUnmapMemory(m_device, stagingVertexBuffer.m_mem);
-
-  // Step 5: create the final buffer
-  usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
-  memProps = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
-  VulkanBufferAndMemory vertexBuffer = VulkanBufferAndMemory::createBuffer(m_device, m_physDevices.selected().m_memProps, size, usage, memProps);
-
-  // Step 6: copy the staging buffer to the final buffer
-  copyBufferToBuffer(stagingVertexBuffer.m_buffer, vertexBuffer.m_buffer, size);
-
-  // Step 7: release the resources of the staging buffer
-  stagingVertexBuffer.destroy(m_device);
-
-  return vertexBuffer;
+VulkanBufferAndMemory VulkanCore::createSSBO(const void* data, size_t size) {
+  return createBufferInternal(VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, data, size);
 }
 
-void VulkanCore::createUniformBuffers(std::vector<VulkanBufferAndMemory>& ubos, size_t size) {
-  ubos.resize(m_images.size());
-  for (auto& ubo : ubos)
-    ubo = createUniformBuffer(size);
+VulkanBufferAndMemory VulkanCore::createIndirectBuffer(const void* data, size_t size) {
+  return createBufferInternal(VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT, data, size);
 }
 
 VulkanBufferAndMemory VulkanCore::createUniformBuffer(size_t size) {
@@ -263,6 +165,12 @@ VulkanBufferAndMemory VulkanCore::createUniformBuffer(size_t size) {
                                    VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
 
   return VulkanBufferAndMemory::createBuffer(m_device, m_physDevices.selected().m_memProps, size, usage, memProps);
+}
+
+void VulkanCore::createUniformBuffers(std::vector<VulkanBufferAndMemory>& ubos, size_t size) {
+  ubos.resize(m_images.size());
+  for (auto& ubo : ubos)
+    ubo = createUniformBuffer(size);
 }
 
 void VulkanCore::createTexture2D(const fspath& path, VulkanTexture* tex, VkFormat format) {
@@ -355,12 +263,56 @@ void VulkanCore::createTextureCubemap(const fspath& path, VulkanTexture* tex) {
   free(p);
 }
 
-VulkanBufferAndMemory VulkanCore::createSSBO(const void* data, size_t size) {
-  return createBufferInternal(VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, data, size);
+VkDevice& VulkanCore::getDevice() {
+  return m_device;
 }
 
-VulkanBufferAndMemory VulkanCore::createIndirectBuffer(const void* data, size_t size) {
-  return createBufferInternal(VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT, data, size);
+u32 VulkanCore::getNumImages() const {
+  return static_cast<u32>(m_images.size());
+}
+
+GLFWwindow* VulkanCore::getWindow() const {
+  return m_window;
+}
+
+const VkSwapchainKHR& VulkanCore::getSwapchain() const {
+  return m_swapchain;
+}
+
+const VkSurfaceFormatKHR& VulkanCore::getSwapchainSurfaceFormat() const {
+  return m_swapchainSurfaceFormat;
+}
+
+const VkImage& VulkanCore::getImage(u32 index) const {
+  if (index >= m_images.size())
+    error("[VulkanCore::getImage] Invalid image index: [{}], available images: [{}]", index, m_images.size());
+  return m_images[index];
+}
+
+const VkImageView& VulkanCore::getImageView(u32 index) const {
+  if (index >= m_imageViews.size())
+    error("[VulkanCore::getImageView] Invalid view image index: [{}], available view images: [{}]", index, m_imageViews.size());
+  return m_imageViews[index];
+}
+
+const VkImageView &VulkanCore::getDepthImageView(u32 index) const {
+  if (index >= m_depthImages.size())
+    error("[VulkanCore::getDepthImageView] Invalid view image index: [{}], available view images: [{}]", index, m_depthImages.size());
+  return m_depthImages[index].m_imageView;
+}
+
+const VkPhysicalDeviceLimits& VulkanCore::getPhysicalDeviceLimits() const {
+  return m_physDevices.selected().m_devProps.limits;
+}
+
+VulkanQueue* VulkanCore::getQueue() {
+  return &m_queue;
+}
+
+u32 VulkanCore::getQueueFamily() const { return m_queueFamily; }
+
+VkExtent2D VulkanCore::getFramebufferSize() const {
+  return utils::GetWindowExtent(m_window);
 }
 
 VkFormat VulkanCore::getDepthFormat() const {
@@ -672,6 +624,19 @@ void VulkanCore::createSwapchain(VkExtent2D windowExtent) {
     m_imageViews[i] = wrappers::createImageView(m_device, m_images[i], m_swapchainSurfaceFormat.format, VK_IMAGE_ASPECT_COLOR_BIT, false);
 }
 
+void VulkanCore::createCommandBufferPool() {
+  VkCommandPoolCreateInfo cmdPoolCreateInfo{
+    .sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
+    .pNext = nullptr,
+    .flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT,
+    .queueFamilyIndex = m_queueFamily
+  };
+
+  VkResult res = vkCreateCommandPool(m_device, &cmdPoolCreateInfo, nullptr, &m_cmdBufPool);
+  CHECK_VK_RESULT(res, "vkCreateCommandPool");
+  dprint("Created command buffer pool");
+}
+
 void VulkanCore::createQueue() {
   m_queue.init(m_device, m_swapchain, m_queueFamily, 0, getNumImages());
 }
@@ -732,11 +697,6 @@ void VulkanCore::destroySurface() {
   dprint("Destroyed GLFW window surface");
 }
 
-void VulkanCore::destroyInstance() {
-  vkDestroyInstance(m_instance, nullptr);
-  dprint("Destroyed Vulkan instance");
-}
-
 void VulkanCore::destroyDebugMessageCallback() {
   auto func = (PFN_vkDestroyDebugUtilsMessengerEXT)vkGetInstanceProcAddr(m_instance, "vkDestroyDebugUtilsMessengerEXT");
   if (!func)
@@ -744,6 +704,11 @@ void VulkanCore::destroyDebugMessageCallback() {
 
   func(m_instance, m_debugMessenger, nullptr);
   dprint("Destroyed message callback");
+}
+
+void VulkanCore::destroyInstance() {
+  vkDestroyInstance(m_instance, nullptr);
+  dprint("Destroyed Vulkan instance");
 }
 
 void VulkanCore::submitCopyCommand() {

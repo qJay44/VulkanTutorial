@@ -206,8 +206,8 @@ void VulkanModel::createBuffers(std::vector<Vertex>& vertices, std::vector<u32>&
     memcpy(dst, src, size);
   }
 
-	m_vb = m_core->createVertexBuffer(alignedVertices, vertexBufferSize);
-	m_ib = m_core->createVertexBuffer(alignedIndices, indexBufferSize);
+	m_vb = m_core->createSSBO(alignedVertices, vertexBufferSize);
+	m_ib = m_core->createSSBO(alignedIndices, indexBufferSize);
 
 	m_core->createUniformBuffers(m_uniformBuffers, UNIFORM_BUFFER_SIZE * m_meshes.size());
 

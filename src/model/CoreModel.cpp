@@ -343,14 +343,12 @@ void CoreModel::loadDiffuseTexture(const fspath& texturesDir, u32 materialIndex)
   } else {
     assimpLogger->warn("No diffuse texture to load");
 
-    // NOTE: This won't work since theres no descriptor for this
-    //
-    // if (!m_fallbackTexture) {
-    //   assimpLogger->info("Loading fallback texture");
+    if (!m_fallbackTexture) {
+      assimpLogger->info("Loading fallback texture");
 
-    //   m_fallbackTexture = allocateTexture2D();
-    //   loadTextureFromFile("res/tex/debug/uvChecker.jpg", m_fallbackTexture, true);
-    // }
+      m_fallbackTexture = allocateTexture2D();
+      loadTextureFromFile("res/tex/debug/uvChecker.jpg", m_fallbackTexture, true);
+    }
 
     m_materials[materialIndex].textures[CoreMaterial::TextureType_Base] = m_fallbackTexture;
   }
@@ -533,7 +531,7 @@ void CoreModel::loadColors(u32 materialIndex) {
 
   aiColor4D emissiveColor{};
 
-  // WARNING: Why AI_MATKEY_COLOR_EMISSIVE? Theres AI_MATKEY_COLOR_AMBIENT
+  // WARNING: OGLDEV uses AI_MATKEY_COLOR_EMISSIVE but theres AI_MATKEY_COLOR_AMBIENT
   if (sceneMaterial->Get(AI_MATKEY_COLOR_EMISSIVE, emissiveColor) == AI_SUCCESS) {
     myMaterial.ambientColor.r += emissiveColor.r;
     myMaterial.ambientColor.g += emissiveColor.g;

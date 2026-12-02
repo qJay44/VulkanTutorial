@@ -15,14 +15,13 @@ public:
   void init(const std::string& appName, GLFWwindow* window);
 
   void allocateCommandBuffers(u32 count, VkCommandBuffer* cmdBufs);
-  VulkanBufferAndMemory createVertexBuffer(const void* vertices, size_t size);
-  void createUniformBuffers(std::vector<VulkanBufferAndMemory>& ubos, size_t size);
+  VulkanBufferAndMemory createSSBO(const void* data, size_t size);
+  VulkanBufferAndMemory createIndirectBuffer(const void* data, size_t size);
   VulkanBufferAndMemory createUniformBuffer(size_t size);
+  void createUniformBuffers(std::vector<VulkanBufferAndMemory>& ubos, size_t size);
   void createTexture2D(const fspath& path, VulkanTexture* tex, VkFormat format);
   void createTextureFromData(const void* pixels, VkFormat format, VkExtent3D imageExtent, VulkanTexture* tex, bool isCubemap);
   void createTextureCubemap(const fspath& path, VulkanTexture* tex);
-  VulkanBufferAndMemory createSSBO(const void* data, size_t size);
-  VulkanBufferAndMemory createIndirectBuffer(const void* data, size_t size);
 
   VkDevice& getDevice();
   u32 getNumImages() const;
@@ -45,7 +44,7 @@ public:
 
 private:
   struct {
-    u32 bits;
+    u32 bits{};
     u8 major{};
     u8 minor{};
     u8 patch{};
