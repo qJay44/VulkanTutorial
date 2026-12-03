@@ -39,6 +39,8 @@ VKAPI_ATTR VkBool32 VKAPI_CALL debugCallback(
     const VkDebugUtilsMessengerCallbackDataEXT *pCallbackData,
     void *pUserData)
 {
+  (void)pUserData;
+
   std::string separator = "\n\n---------------------------------------------------------------------------------------------------------------------------------\n\n";
 
   std::string message = separator;
@@ -54,8 +56,6 @@ VKAPI_ATTR VkBool32 VKAPI_CALL debugCallback(
   message += separator;
 
   puts(message.c_str());
-
-  (void)pUserData;
 
   return VK_FALSE;
 }
@@ -125,7 +125,7 @@ void VulkanCore::init(const std::string& appName, GLFWwindow* window) {
   // Init physical device here, the correspondng class Creates it and Destroys it,
   // so no dedicated functions here
   m_physDevices.init(m_instance, m_surface);
-  m_queueFamily = m_physDevices.selectDevice(VK_QUEUE_GRAPHICS_BIT, true);
+  m_queueFamily = m_physDevices.selectDevice(VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT, true);
 
   createLogicalDevice();
   createSwapchain(utils::GetWindowExtent(window));
@@ -165,6 +165,77 @@ VulkanBufferAndMemory VulkanCore::createUniformBuffer(size_t size) {
                                    VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
 
   return VulkanBufferAndMemory::createBuffer(m_device, m_physDevices.selected().m_memProps, size, usage, memProps);
+}
+
+VkDescriptorSetLayout VulkanCore::createDescriptorSetLayout(std::vector<VkDescriptorSetLayoutBinding>& layoutBindings) {
+  VkDescriptorSetLayoutCreateInfo layoutInfo{
+    .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
+    .pNext = nullptr,
+    .flags = 0, // Must be zero
+    .bindingCount = static_cast<u32>(layoutBindings.size()),
+    .pBindings = layoutBindings.data(),
+  };
+
+  VkDescriptorSetLayout ret;
+  VkResult res = vkCreateDescriptorSetLayout(m_device, &layoutInfo, nullptr, &ret);
+  CHECK_VK_RESULT(res, "vkCreateDescriptorSetLayout");
+
+  return ret;
+}
+
+VkDescriptorPool VulkanCore::createDescriptorPool(
+  u32 textureCount,
+  u32 uniformBufferCount,
+  u32 storageBufferCount,
+  u32 storageImageCount,
+  u32 maxSets
+) {
+  std::vector<VkDescriptorPoolSize> poolSizes;
+
+  if (textureCount)
+    poolSizes.push_back({
+      .type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+      .descriptorCount = textureCount,
+    });
+
+  if (uniformBufferCount)
+    poolSizes.push_back({
+      .type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
+      .descriptorCount = uniformBufferCount,
+    });
+
+  if (storageBufferCount)
+    poolSizes.push_back({
+      .type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+      .descriptorCount = storageBufferCount,
+    });
+
+  if (storageBufferCount)
+    poolSizes.push_back({
+      .type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+      .descriptorCount = storageBufferCount,
+    });
+
+  if (storageImageCount)
+    poolSizes.push_back({
+      .type = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
+      .descriptorCount = storageImageCount,
+    });
+
+  VkDescriptorPoolCreateInfo poolInfo{
+    .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
+    .pNext = nullptr,
+    .flags = 0,
+    .maxSets = maxSets,
+    .poolSizeCount = static_cast<u32>(poolSizes.size()),
+    .pPoolSizes = poolSizes.empty() ? nullptr : poolSizes.data(),
+  };
+
+  VkDescriptorPool ret;
+  VkResult res = vkCreateDescriptorPool(m_device, &poolInfo, nullptr, &ret);
+  CHECK_VK_RESULT(res, "vkCreateDescriptorPool");
+
+  return ret;
 }
 
 void VulkanCore::createUniformBuffers(std::vector<VulkanBufferAndMemory>& ubos, size_t size) {
@@ -209,6 +280,28 @@ void VulkanCore::createTexture2D(const fspath& path, VulkanTexture* tex, VkForma
   tex->m_sampler = wrappers::createTextureSampler(m_device, magFilter, minFilter, addressMode);
 
   dprint("Created texture from [{}]", path.string());
+}
+
+void VulkanCore::createTexture2D(
+  VulkanTexture* tex,
+  VkExtent2D size,
+  VkImageUsageFlags usage,
+  VkFormat format
+) {
+  VkMemoryPropertyFlagBits propertyFlags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
+  VkExtent3D imageExtent{.width = size.width, .height = size.height, .depth = 1};
+  createImage(tex, imageExtent, format, usage, propertyFlags, false);
+
+  VkImageAspectFlags aspectFlags = VK_IMAGE_ASPECT_COLOR_BIT;
+  tex->m_imageView = wrappers::createImageView(m_device, tex->m_image, format, aspectFlags, false);
+
+  VkFilter magFilter = VK_FILTER_LINEAR;
+  VkFilter minFilter = VK_FILTER_LINEAR;
+  VkSamplerAddressMode addressMode = VK_SAMPLER_ADDRESS_MODE_REPEAT;
+
+  tex->m_sampler = wrappers::createTextureSampler(m_device, magFilter, minFilter, addressMode);
+
+  dprint("Created [{}x{}] texture", size.width, size.height);
 }
 
 void VulkanCore::createTextureFromData(const void* pixels, VkFormat format, VkExtent3D imageExtent, VulkanTexture* tex, bool isCubemap) {
@@ -790,7 +883,7 @@ void VulkanCore::createImage(
   VulkanTexture* tex,
   VkExtent3D extent,
   VkFormat format,
-  VkImageUsageFlagBits usage,
+  VkImageUsageFlags usage,
   VkMemoryPropertyFlagBits propertyFlags,
   bool isCubemap
 ) {

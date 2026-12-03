@@ -1,54 +1,43 @@
 #pragma once
 
-#include "VulkanMesh.hpp"
+#include "VulkanCore.hpp"
+#include "VulkanShader.hpp"
 
 namespace lve {
 
 class VulkanGraphicsPipeline {
 public:
   VulkanGraphicsPipeline() = default;
-  ~VulkanGraphicsPipeline();
 
-  void init(
-    VkDevice device,
-    GLFWwindow* window,
-    VkRenderPass renderPass,
-    VkShaderModule vs,
-    VkShaderModule fs,
-    const VulkanMesh* mesh,
-    u32 numImages,
-    const std::vector<VulkanBufferAndMemory>& uniformBuffers,
-    size_t uniformDataSize
-  );
+  void init(VulkanCore& core, VkDescriptorPool descPool, const fspath& vsPath, const fspath& fsPath);
 
-  void bind(VkCommandBuffer cmdBuf, u32 imageIndex);
+  void bind(VkCommandBuffer cmdBuf, VkDescriptorSet& descriptorSet);
+  void allocateDescriptorSets(u32 descCount, std::vector<VkDescriptorSet>& descriptorSets);
+
   void destroy();
 
-private:
-  VkDevice m_device = nullptr;
-  VkPipeline m_pipeline = nullptr;
-  VkPipelineLayout m_pipelineLayout = nullptr;
-  VkDescriptorPool m_descriptorPool;
-  VkDescriptorSetLayout m_descriptorSetLayout;
-  std::vector<VkDescriptorSet> m_descriptorSets;
+protected:
+  VkDevice m_device = VK_NULL_HANDLE;
+
+protected:
+  virtual VkDescriptorSetLayout createDescriptorSetLayout(VulkanCore& core) = 0;
+  virtual VkCullModeFlags getCullMode() const;
 
 private:
-  void createDescriptorSets(
-    const VulkanMesh* mesh,
-    u32 numImages,
-    const std::vector<VulkanBufferAndMemory>& uniformBuffers,
-    size_t uniformDataSize
-  );
+  VulkanShader m_vs;
+  VulkanShader m_fs;
+  VkPipeline m_pipeline = VK_NULL_HANDLE;
+  VkPipelineLayout m_pipelineLayout = VK_NULL_HANDLE;
+  VkDescriptorPool m_descriptorPool = VK_NULL_HANDLE; // shared pool, don't destroy
+  VkDescriptorSetLayout m_descriptorSetLayout = VK_NULL_HANDLE;
 
-  void createDescriptorPool(u32 numImages);
-  void createDescriptorSetLayout(const std::vector<VulkanBufferAndMemory>& uniformBuffers, VulkanTexture* tex);
-  void allocateDescriptorSets(u32 numImages);
-
-  void updateDescriptorSets(
-    const VulkanMesh* mesh,
-    u32 numImages,
-    const std::vector<VulkanBufferAndMemory>& uniformBuffers,
-    size_t uniformDataSize
+private:
+  // Why return, and not write directly to [m_pipeline]?
+  VkPipeline createPipeline(
+    GLFWwindow* window,
+    VkFormat colorFormat,
+    VkFormat depthFormat,
+    VkCompareOp depthCompareOp
   );
 };
 

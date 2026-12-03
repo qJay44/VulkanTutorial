@@ -7,6 +7,8 @@
 #include "VulkanShader.hpp"
 #include "VulkanSkybox.hpp"
 #include "gui/ImGuiRenderer.hpp"
+#include "pipelines/TexGenComputePipeline.hpp"
+#include "pipelines/FullscreenQuadPipeline.hpp"
 
 namespace lve {
 
@@ -23,6 +25,10 @@ public:
 private:
   friend class ImGuiRenderer;
 
+  struct UniformData {
+    float time;
+  };
+
   GLFWwindow* m_window = nullptr;
   VulkanCore m_core;
   VulkanQueue* m_pQueue = nullptr;
@@ -30,7 +36,7 @@ private:
   u32 m_numImages = 0;
   VulkanShader m_vs;
   VulkanShader m_fs;
-  VulkanGraphicsPipeline4* m_pipeline = nullptr;
+  // VulkanGraphicsPipeline4* m_scenePipeline = nullptr;
   VulkanSkybox m_skybox;
   struct {
     std::vector<VkCommandBuffer> withGui;
@@ -38,6 +44,16 @@ private:
   } m_cmdBufs;
   VulkanModel m_model{true};
   std::vector<VulkanBufferAndMemory> m_uniformBuffers;
+
+  VkDescriptorPool m_sharedDescPool = VK_NULL_HANDLE;
+  TexGenComputePipeline m_texGenComputePipeline;
+  std::vector<VkDescriptorSet> m_texGenDescSets;
+  std::vector<VulkanBufferAndMemory> m_ubos;
+  VkExtent2D m_csOutputSize{1280, 720};
+  VulkanTexture* m_csOutput;
+
+  FullscreenQuadPipeline m_fsQuadPipeline;
+  std::vector<VkDescriptorSet> m_fsQuadDescSets;
 
   ImGuiRenderer m_gui;
   bool m_showGui = true;
@@ -48,7 +64,9 @@ private:
 private:
   void createShaders();
   void createModel();
-  void createPipeline(GLFWwindow* window);
+  void createDescriptorPool();
+  void createComputePipeline();
+  void createGraphicsPipeline(GLFWwindow* window);
   void createSkybox(const fspath& path);
 
   void allocateCommandBuffers();
@@ -63,7 +81,9 @@ private:
   void endRendering(VkCommandBuffer cmdBuf);
 
   void destroySkybox();
-  void destroyPipeline();
+  void destroyGraphicsPipeline();
+  void destroyComputePipeline();
+  void destroyDescriptorPool();
   void destroyModel();
   void destroyShaders();
 };

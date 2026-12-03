@@ -141,7 +141,7 @@ void VulkanShader::createShaderModuleFromText(VkDevice& device, const fspath& pa
 
     writeFile(writePath, spirvData.data(), spirvData.size() * sizeof(u32));
   } else {
-    warning("[VulkanShader::compile] Compiled data size is 0");
+    warning("[VulkanShader::compile] Compiled data size is 0 from [{}]", path.string());
   }
 
   glslang_finalize_process();

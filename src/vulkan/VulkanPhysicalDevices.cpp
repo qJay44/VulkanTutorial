@@ -173,6 +173,7 @@ void VulkanPhysicalDevices::init(const VkInstance& instance, const VkSurfaceKHR&
 u32 VulkanPhysicalDevices::selectDevice(VkQueueFlags requiredQueueType, bool supportsPresent) {
   for (u32 i = 0; i < m_devices.size(); i++) {
     const PhysicalDevice& currDevice = m_devices[i];
+
     for (u32 j = 0; j < currDevice.m_qFamilyProps.size(); j++) {
       if ((currDevice.m_qFamilyProps[j].queueFlags & requiredQueueType) && currDevice.m_qSupportsPresent[j] == supportsPresent) {
         m_devIndex = i;

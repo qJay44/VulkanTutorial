@@ -15,27 +15,30 @@ public:
   void init(const std::string& appName, GLFWwindow* window);
 
   void allocateCommandBuffers(u32 count, VkCommandBuffer* cmdBufs);
-  VulkanBufferAndMemory createSSBO(const void* data, size_t size);
-  VulkanBufferAndMemory createIndirectBuffer(const void* data, size_t size);
-  VulkanBufferAndMemory createUniformBuffer(size_t size);
+  [[nodiscard]] VulkanBufferAndMemory createSSBO(const void* data, size_t size);
+  [[nodiscard]] VulkanBufferAndMemory createIndirectBuffer(const void* data, size_t size);
+  [[nodiscard]] VulkanBufferAndMemory createUniformBuffer(size_t size);
+  [[nodiscard]] VkDescriptorSetLayout createDescriptorSetLayout(std::vector<VkDescriptorSetLayoutBinding>& layoutBindings); // Questionable shortcut usability
+  [[nodiscard]] VkDescriptorPool createDescriptorPool(u32 textureCount, u32 uniformBufferCount, u32 storageBufferCount, u32 storageImageCount, u32 maxSets); // Questionable shortcut usability
   void createUniformBuffers(std::vector<VulkanBufferAndMemory>& ubos, size_t size);
   void createTexture2D(const fspath& path, VulkanTexture* tex, VkFormat format);
+  void createTexture2D(VulkanTexture* tex, VkExtent2D size, VkImageUsageFlags usage, VkFormat format);
   void createTextureFromData(const void* pixels, VkFormat format, VkExtent3D imageExtent, VulkanTexture* tex, bool isCubemap);
   void createTextureCubemap(const fspath& path, VulkanTexture* tex);
 
-  VkDevice& getDevice();
-  u32 getNumImages() const;
-  GLFWwindow* getWindow() const;
-  const VkSwapchainKHR& getSwapchain() const;
-  const VkSurfaceFormatKHR& getSwapchainSurfaceFormat() const;
-  const VkImage& getImage(u32 index) const;
-  const VkImageView& getImageView(u32 index) const;
-  const VkImageView& getDepthImageView(u32 index) const;
-  const VkPhysicalDeviceLimits& getPhysicalDeviceLimits() const;
-  VulkanQueue* getQueue();
-  u32 getQueueFamily() const;
-  VkExtent2D getFramebufferSize() const;
-  VkFormat getDepthFormat() const;
+  [[nodiscard]] VkDevice& getDevice();
+  [[nodiscard]] u32 getNumImages() const;
+  [[nodiscard]] GLFWwindow* getWindow() const;
+  [[nodiscard]] const VkSwapchainKHR& getSwapchain() const;
+  [[nodiscard]] const VkSurfaceFormatKHR& getSwapchainSurfaceFormat() const;
+  [[nodiscard]] const VkImage& getImage(u32 index) const;
+  [[nodiscard]] const VkImageView& getImageView(u32 index) const;
+  [[nodiscard]] const VkImageView& getDepthImageView(u32 index) const;
+  [[nodiscard]] const VkPhysicalDeviceLimits& getPhysicalDeviceLimits() const;
+  [[nodiscard]] VulkanQueue* getQueue();
+  [[nodiscard]] u32 getQueueFamily() const;
+  [[nodiscard]] VkExtent2D getFramebufferSize() const;
+  [[nodiscard]] VkFormat getDepthFormat() const;
 
   void beginDynamicRendering(VkCommandBuffer cmdBuf, u32 imageIndex, VkClearValue* clearColor, VkClearValue* depthDepth);
   void endDynamicRendering(VkCommandBuffer cmdBuf);
@@ -114,7 +117,7 @@ private:
     VulkanTexture* tex,
     VkExtent3D extent,
     VkFormat format,
-    VkImageUsageFlagBits usage,
+    VkImageUsageFlags usage,
     VkMemoryPropertyFlagBits propertyFlags,
     bool isCubemap
   );

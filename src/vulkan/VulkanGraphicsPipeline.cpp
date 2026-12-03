@@ -2,35 +2,67 @@
 
 namespace lve {
 
-VulkanGraphicsPipeline::~VulkanGraphicsPipeline() {
-  destroy();
+void VulkanGraphicsPipeline::init(VulkanCore& core, VkDescriptorPool descPool, const fspath& vsPath, const fspath& fsPath) {
+  m_device = core.getDevice();
+  m_descriptorPool = descPool;
+
+  m_vs.createShaderModuleFromText(m_device, vsPath);
+  m_fs.createShaderModuleFromText(m_device, fsPath);
+  m_descriptorSetLayout = createDescriptorSetLayout(core);
+  m_pipeline = createPipeline(core.getWindow(), core.getSwapchainSurfaceFormat().format, core.getDepthFormat(), VK_COMPARE_OP_LESS);
 }
 
-void VulkanGraphicsPipeline::init(
-  VkDevice device,
+void VulkanGraphicsPipeline::bind(VkCommandBuffer cmdBuf, VkDescriptorSet& descriptorSet) {
+  vkCmdBindPipeline(cmdBuf, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pipeline);
+  vkCmdBindDescriptorSets(cmdBuf, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pipelineLayout, 0, 1, &descriptorSet, 0, nullptr);
+}
+
+void VulkanGraphicsPipeline::allocateDescriptorSets(u32 descCount, std::vector<VkDescriptorSet>& descriptorSets) {
+  assert(descriptorSets.empty());
+
+  std::vector<VkDescriptorSetLayout> layouts(descCount, m_descriptorSetLayout);
+
+  VkDescriptorSetAllocateInfo allocInfo{
+    .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+    .pNext = nullptr,
+    .descriptorPool = m_descriptorPool,
+    .descriptorSetCount = static_cast<u32>(layouts.size()),
+    .pSetLayouts = layouts.data(),
+  };
+
+  descriptorSets.resize(descCount);
+
+  VkResult res = vkAllocateDescriptorSets(m_device, &allocInfo, descriptorSets.data());
+  CHECK_VK_RESULT(res, "vkAllocateDescriptorSets");
+}
+
+void VulkanGraphicsPipeline::destroy() {
+  m_vs.destroy(m_device);
+  m_fs.destroy(m_device);
+  vkDestroyPipelineLayout(m_device, m_pipelineLayout, nullptr);
+  vkDestroyPipeline(m_device, m_pipeline, nullptr);
+  vkDestroyDescriptorSetLayout(m_device, m_descriptorSetLayout, nullptr);
+}
+
+VkCullModeFlags VulkanGraphicsPipeline::getCullMode() const {
+  return VK_CULL_MODE_BACK_BIT;
+}
+
+VkPipeline VulkanGraphicsPipeline::createPipeline(
   GLFWwindow* window,
-  VkRenderPass renderPass,
-  VkShaderModule vs,
-  VkShaderModule fs,
-  const VulkanMesh* mesh,
-  u32 numImages,
-  const std::vector<VulkanBufferAndMemory>& uniformBuffers,
-  size_t uniformDataSize
+  VkFormat colorFormat,
+  VkFormat depthFormat,
+  VkCompareOp depthCompareOp
 ) {
-  m_device = device;
-
-  if (mesh)
-    createDescriptorSets(mesh, numImages, uniformBuffers, uniformDataSize);
-
   std::array<VkPipelineShaderStageCreateInfo, 2> shaderStageInfos{};
   shaderStageInfos[0].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
   shaderStageInfos[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
-  shaderStageInfos[0].module = vs;
+  shaderStageInfos[0].module = m_vs.shaderModule;
   shaderStageInfos[0].pName = "main";
 
   shaderStageInfos[1].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
   shaderStageInfos[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
-  shaderStageInfos[1].module = fs;
+  shaderStageInfos[1].module = m_fs.shaderModule;
   shaderStageInfos[1].pName = "main";
 
   VkPipelineVertexInputStateCreateInfo vertexInputStateInfo{};
@@ -45,9 +77,9 @@ void VulkanGraphicsPipeline::init(
 
   VkViewport viewport{
     .x = 0.f,
-    .y = 0.f,
+    .y = static_cast<float>(windowExtent.height),
     .width = static_cast<float>(windowExtent.width),
-    .height = static_cast<float>(windowExtent.height),
+    .height = -static_cast<float>(windowExtent.height),
     .minDepth = 0.f,
     .maxDepth = 1.f,
   };
@@ -70,8 +102,8 @@ void VulkanGraphicsPipeline::init(
   VkPipelineRasterizationStateCreateInfo rasterStateInfo{};
   rasterStateInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
   rasterStateInfo.polygonMode = VK_POLYGON_MODE_FILL;
-  rasterStateInfo.cullMode = VK_CULL_MODE_NONE;
-  rasterStateInfo.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
+  rasterStateInfo.cullMode = getCullMode();
+  rasterStateInfo.frontFace = VK_FRONT_FACE_CLOCKWISE;
   rasterStateInfo.lineWidth = 1.f;
 
   VkPipelineMultisampleStateCreateInfo multisampleStateInfo{};
@@ -84,7 +116,7 @@ void VulkanGraphicsPipeline::init(
   depthStencilStateInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
   depthStencilStateInfo.depthTestEnable = VK_TRUE;
   depthStencilStateInfo.depthWriteEnable = VK_TRUE;
-  depthStencilStateInfo.depthCompareOp = VK_COMPARE_OP_LESS;
+  depthStencilStateInfo.depthCompareOp = depthCompareOp;
   depthStencilStateInfo.depthBoundsTestEnable = VK_FALSE;
   depthStencilStateInfo.stencilTestEnable = VK_FALSE;
   depthStencilStateInfo.front = {};
@@ -105,19 +137,25 @@ void VulkanGraphicsPipeline::init(
 
   VkPipelineLayoutCreateInfo layoutInfo{};
   layoutInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
-  layoutInfo.setLayoutCount = 0;
-  layoutInfo.pSetLayouts = nullptr;
+  layoutInfo.setLayoutCount = 1;
+  layoutInfo.pSetLayouts = &m_descriptorSetLayout;
 
-  if (mesh && mesh->m_vb.m_buffer) {
-    layoutInfo.setLayoutCount = 1;
-    layoutInfo.pSetLayouts = &m_descriptorSetLayout;
-  }
-
-  VkResult res = vkCreatePipelineLayout(device, &layoutInfo, nullptr, &m_pipelineLayout);
+  VkResult res = vkCreatePipelineLayout(m_device, &layoutInfo, nullptr, &m_pipelineLayout);
   CHECK_VK_RESULT(res, "vkCreatePipelineLayout");
+
+  VkPipelineRenderingCreateInfo renderingInfo{
+    .sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO_KHR,
+    .pNext = nullptr,
+    .viewMask = 0,
+    .colorAttachmentCount = 1,
+    .pColorAttachmentFormats = &colorFormat,
+    .depthAttachmentFormat = depthFormat,
+    .stencilAttachmentFormat = VK_FORMAT_UNDEFINED,
+  };
 
   VkGraphicsPipelineCreateInfo pipelineInfo{};
   pipelineInfo.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
+  pipelineInfo.pNext = &renderingInfo;
   pipelineInfo.stageCount = shaderStageInfos.size();
   pipelineInfo.pStages = shaderStageInfos.data();
   pipelineInfo.pVertexInputState   = &vertexInputStateInfo;
@@ -128,215 +166,16 @@ void VulkanGraphicsPipeline::init(
   pipelineInfo.pDepthStencilState  = &depthStencilStateInfo;
   pipelineInfo.pColorBlendState    = &blendStateInfo;
   pipelineInfo.layout = m_pipelineLayout;
-  pipelineInfo.renderPass = renderPass;
   pipelineInfo.subpass = 0;
   pipelineInfo.basePipelineHandle = VK_NULL_HANDLE;
   pipelineInfo.basePipelineIndex = -1;
 
-  res = vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &pipelineInfo, nullptr, &m_pipeline);
+  VkPipeline pipeline;
+  res = vkCreateGraphicsPipelines(m_device, VK_NULL_HANDLE, 1, &pipelineInfo, nullptr, &pipeline);
   CHECK_VK_RESULT(res, "vkCreateGraphicsPipelines");
   dprint("Created graphics pipeline");
-}
 
-void VulkanGraphicsPipeline::bind(VkCommandBuffer cmdBuf, u32 imageIndex) {
-  vkCmdBindPipeline(cmdBuf, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pipeline);
-
-  if (!m_descriptorSets.empty()) {
-    vkCmdBindDescriptorSets(
-      cmdBuf,
-      VK_PIPELINE_BIND_POINT_GRAPHICS,
-      m_pipelineLayout,
-      0, // First set
-      1, // descriptorSetCount
-      &m_descriptorSets[imageIndex],
-      0,      // dynamicOffsetCount
-      nullptr // pDynamicOffsets
-    );
-  }
-}
-
-void VulkanGraphicsPipeline::destroy() {
-  // NOTE: Assuming [m_device] is assigned only during init()
-  if (m_device) {
-    vkDestroyPipelineLayout(m_device, m_pipelineLayout, nullptr);
-    vkDestroyPipeline(m_device, m_pipeline, nullptr);
-    vkDestroyDescriptorPool(m_device, m_descriptorPool, nullptr);
-    vkDestroyDescriptorSetLayout(m_device, m_descriptorSetLayout, nullptr);
-    dprint("Destroyed graphics pipeline");
-
-    m_device = nullptr;
-  }
-}
-
-void VulkanGraphicsPipeline::createDescriptorSets(
-  const VulkanMesh* mesh,
-  u32 numImages,
-  const std::vector<VulkanBufferAndMemory>& uniformBuffers,
-  size_t uniformDataSize
-) {
-  createDescriptorPool(numImages);
-  createDescriptorSetLayout(uniformBuffers, mesh->m_tex);
-  allocateDescriptorSets(numImages);
-  updateDescriptorSets(mesh, numImages, uniformBuffers, uniformDataSize);
-}
-
-void VulkanGraphicsPipeline::createDescriptorPool(u32 numImages) {
-  std::array<VkDescriptorPoolSize, 3> poolSizes = {
-    VkDescriptorPoolSize{
-      .type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
-      .descriptorCount = numImages,
-    },
-    VkDescriptorPoolSize{
-      .type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
-      .descriptorCount = numImages,
-    },
-    VkDescriptorPoolSize{
-      .type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-      .descriptorCount = numImages,
-    },
-  };
-
-  VkDescriptorPoolCreateInfo poolInfo{
-    .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
-    .pNext = nullptr,
-    .flags = 0,
-    .maxSets = numImages,
-    .poolSizeCount = poolSizes.size(),
-    .pPoolSizes = poolSizes.data(),
-  };
-
-  VkResult res = vkCreateDescriptorPool(m_device, &poolInfo, nullptr, &m_descriptorPool);
-  CHECK_VK_RESULT(res, "vkCreateDescriptorPool");
-  dprint("Created descriptor pool");
-}
-
-void VulkanGraphicsPipeline::createDescriptorSetLayout(const std::vector<VulkanBufferAndMemory>& uniformBuffers, VulkanTexture* tex) {
-  std::vector<VkDescriptorSetLayoutBinding> layoutBindings = {
-    VkDescriptorSetLayoutBinding{
-      .binding = 0,
-      .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
-      .descriptorCount = 1,
-      .stageFlags = VK_SHADER_STAGE_VERTEX_BIT,
-      .pImmutableSamplers = nullptr,
-    },
-  };
-
-  if (!uniformBuffers.empty()) {
-    layoutBindings.push_back({
-      .binding = 1,
-      .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
-      .descriptorCount = 1,
-      .stageFlags = VK_SHADER_STAGE_VERTEX_BIT,
-      .pImmutableSamplers = nullptr,
-    });
-  }
-
-  if (tex) {
-    layoutBindings.push_back({
-      .binding = 2,
-      .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-      .descriptorCount = 1,
-      .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT,
-      .pImmutableSamplers = nullptr,
-    });
-  }
-
-  VkDescriptorSetLayoutCreateInfo layoutInfo{
-    .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
-    .pNext = nullptr,
-    .flags = 0, // Must be zero
-    .bindingCount = static_cast<u32>(layoutBindings.size()),
-    .pBindings = layoutBindings.data(),
-  };
-
-  VkResult res = vkCreateDescriptorSetLayout(m_device, &layoutInfo, nullptr, &m_descriptorSetLayout);
-  CHECK_VK_RESULT(res, "vkCreateDescriptorSetLayout");
-}
-
-void VulkanGraphicsPipeline::allocateDescriptorSets(u32 numImages) {
-  std::vector<VkDescriptorSetLayout> layouts(numImages, m_descriptorSetLayout);
-
-  VkDescriptorSetAllocateInfo allocInfo{
-    .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
-    .pNext = nullptr,
-    .descriptorPool = m_descriptorPool,
-    .descriptorSetCount = numImages,
-    .pSetLayouts = layouts.data(),
-  };
-
-  m_descriptorSets.resize(numImages);
-
-  VkResult res = vkAllocateDescriptorSets(m_device, &allocInfo, m_descriptorSets.data());
-  CHECK_VK_RESULT(res, "vkAllocateDescriptorSets");
-}
-
-void VulkanGraphicsPipeline::updateDescriptorSets(
-  const VulkanMesh* mesh,
-  u32 numImages,
-  const std::vector<VulkanBufferAndMemory>& uniformBuffers,
-  size_t uniformDataSize
-) {
-  VkDescriptorBufferInfo vertexBufferInfo{
-    .buffer = mesh->m_vb.m_buffer,
-    .offset = 0,
-    .range = mesh->m_vertexBufferSize,
-  };
-
-  std::vector<VkDescriptorBufferInfo> uniformBufferInfos(uniformBuffers.size());
-  for (size_t i = 0; i < uniformBufferInfos.size(); i++) {
-    uniformBufferInfos[i] = {
-      .buffer = uniformBuffers[i].m_buffer,
-      .offset = 0,
-      .range = static_cast<VkDeviceSize>(uniformDataSize),
-    };
-  }
-
-  VkDescriptorImageInfo imageInfo{};
-  if (mesh->m_tex) {
-    imageInfo.sampler = mesh->m_tex->m_sampler;
-    imageInfo.imageView = mesh->m_tex->m_imageView;
-    imageInfo.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-  }
-
-  VkWriteDescriptorSet defaultWriteDescriptorSet{};
-  defaultWriteDescriptorSet.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-  defaultWriteDescriptorSet.dstArrayElement = 0;
-  defaultWriteDescriptorSet.descriptorCount = 1;
-
-  assert(uniformBuffers.size() == numImages);
-
-  // One buffer used for all [numImages]
-  u32 vertexWriteDescriptors = numImages;
-  u32 uniformWriteDescriptors = numImages * !uniformBuffers.empty();
-  u32 textureWriteDescriptors = numImages * bool(mesh->m_tex);
-  u32 totalWrtieDescriptors = vertexWriteDescriptors + uniformWriteDescriptors + textureWriteDescriptors;
-  std::vector<VkWriteDescriptorSet> writeDescriptorSets(totalWrtieDescriptors, defaultWriteDescriptorSet);
-
-  for (u32 i = 0; i < numImages; i++) {
-    auto& descVertex = writeDescriptorSets[i];
-    descVertex.dstBinding = 0;
-    descVertex.dstSet = m_descriptorSets[i];
-    descVertex.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    descVertex.pBufferInfo = &vertexBufferInfo;
-
-    if (!uniformBuffers.empty()) {
-      auto& descUniform = writeDescriptorSets[i + vertexWriteDescriptors];
-      descUniform.dstBinding = 1;
-      descUniform.dstSet = m_descriptorSets[i];
-      descUniform.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-      descUniform.pBufferInfo = &uniformBufferInfos[i];
-    }
-
-    if (mesh->m_tex) {
-      auto& descUniform = writeDescriptorSets[i + vertexWriteDescriptors + uniformWriteDescriptors];
-      descUniform.dstBinding = 2;
-      descUniform.dstSet = m_descriptorSets[i];
-      descUniform.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-      descUniform.pImageInfo = &imageInfo;
-    }
-  }
-
-  vkUpdateDescriptorSets(m_device, totalWrtieDescriptors, writeDescriptorSets.data(), 0, nullptr);
+  return pipeline;
 }
 
 } // namespace lve
