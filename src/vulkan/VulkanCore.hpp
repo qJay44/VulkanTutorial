@@ -28,6 +28,7 @@ public:
 
   [[nodiscard]] VkDevice& getDevice();
   [[nodiscard]] u32 getNumImages() const;
+  [[nodiscard]] u32 getMaximumUniformBufferSize() const;
   [[nodiscard]] GLFWwindow* getWindow() const;
   [[nodiscard]] const VkSwapchainKHR& getSwapchain() const;
   [[nodiscard]] const VkSurfaceFormatKHR& getSwapchainSurfaceFormat() const;

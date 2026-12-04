@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../Camera.hpp"
+#include "LightingProgram.hpp"
 #include "VulkanCore.hpp"
 #include "VulkanModel.hpp"
 #include "VulkanQueue.hpp"
@@ -36,24 +37,19 @@ private:
   u32 m_numImages = 0;
   VulkanShader m_vs;
   VulkanShader m_fs;
-  // VulkanGraphicsPipeline4* m_scenePipeline = nullptr;
   VulkanSkybox m_skybox;
+
   struct {
     std::vector<VkCommandBuffer> withGui;
     std::vector<VkCommandBuffer> withoutGui;
-  } m_cmdBufs;
+  } m_cmdBufs[LightingProgram::LightingMode_NumLightingMode];
+
+  LightingProgram m_pipelines[LightingProgram::LightingMode_NumLightingMode];
+  u32 m_lightingMode = LightingProgram::LightingMode_Full;
   VulkanModel m_model{true};
-  std::vector<VulkanBufferAndMemory> m_uniformBuffers;
-
-  VkDescriptorPool m_sharedDescPool = VK_NULL_HANDLE;
-  TexGenComputePipeline m_texGenComputePipeline;
-  std::vector<VkDescriptorSet> m_texGenDescSets;
-  std::vector<VulkanBufferAndMemory> m_ubos;
-  VkExtent2D m_csOutputSize{1280, 720};
-  VulkanTexture* m_csOutput;
-
-  FullscreenQuadPipeline m_fsQuadPipeline;
-  std::vector<VkDescriptorSet> m_fsQuadDescSets;
+  VkDescriptorPool m_descriptorPool = VK_NULL_HANDLE;
+  std::vector<VulkanBufferAndMemory> m_uniformBuffersVS;
+  std::vector<VulkanBufferAndMemory> m_uniformBuffersFS;
 
   ImGuiRenderer m_gui;
   bool m_showGui = true;
@@ -65,13 +61,12 @@ private:
   void createShaders();
   void createModel();
   void createDescriptorPool();
-  void createComputePipeline();
-  void createGraphicsPipeline(GLFWwindow* window);
+  void createPipeline();
   void createSkybox(const fspath& path);
 
   void allocateCommandBuffers();
   void recordCommandBuffersGeneral();
-  void recordCommandBuffers(bool withSecondBarrier, std::vector<VkCommandBuffer>& cmdBufs);
+  void recordCommandBuffers(u32 lightingMode, bool withSecondBarrier, std::vector<VkCommandBuffer>& cmdBufs);
   void freeCommandBuffers();
 
   void updateCameraInput(float dt);
@@ -81,8 +76,7 @@ private:
   void endRendering(VkCommandBuffer cmdBuf);
 
   void destroySkybox();
-  void destroyGraphicsPipeline();
-  void destroyComputePipeline();
+  void destroyPipeline();
   void destroyDescriptorPool();
   void destroyModel();
   void destroyShaders();

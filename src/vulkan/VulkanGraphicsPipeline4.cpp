@@ -335,7 +335,7 @@ void VulkanGraphicsPipeline4::createDescriptorSetLayout(const PipelineDescriptor
       .binding = Binding_Texture2D,
       .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
       .descriptorCount = MAX_TEXTURES,
-      .stageFlags = VK_SHADER_STAGE_VERTEX_BIT,
+      .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT,
       .pImmutableSamplers = nullptr,
     });
 

@@ -9,12 +9,50 @@ void VulkanGraphicsPipeline::init(VulkanCore& core, VkDescriptorPool descPool, c
   m_vs.createShaderModuleFromText(m_device, vsPath);
   m_fs.createShaderModuleFromText(m_device, fsPath);
   m_descriptorSetLayout = createDescriptorSetLayout(core);
-  m_pipeline = createPipeline(core.getWindow(), core.getSwapchainSurfaceFormat().format, core.getDepthFormat(), VK_COMPARE_OP_LESS);
+
+  m_pipeline = createPipeline(
+    core.getWindow(),
+    m_vs.shaderModule,
+    m_fs.shaderModule,
+    core.getSwapchainSurfaceFormat().format,
+    core.getDepthFormat(),
+    VK_COMPARE_OP_LESS,
+    nullptr,
+    nullptr
+  );
+}
+
+void VulkanGraphicsPipeline::init(
+  VulkanCore& core,
+  VkDescriptorPool descPool,
+  VkShaderModule vs,
+  VkShaderModule fs,
+  VkSpecializationInfo* specInfoVS,
+  VkSpecializationInfo* specInfoFS
+) {
+  m_device = core.getDevice();
+  m_descriptorPool = descPool;
+  m_descriptorSetLayout = createDescriptorSetLayout(core);
+
+  m_pipeline = createPipeline(
+    core.getWindow(),
+    vs,
+    fs,
+    core.getSwapchainSurfaceFormat().format,
+    core.getDepthFormat(),
+    VK_COMPARE_OP_LESS,
+    specInfoVS,
+    specInfoFS
+  );
 }
 
 void VulkanGraphicsPipeline::bind(VkCommandBuffer cmdBuf, VkDescriptorSet& descriptorSet) {
   vkCmdBindPipeline(cmdBuf, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pipeline);
   vkCmdBindDescriptorSets(cmdBuf, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pipelineLayout, 0, 1, &descriptorSet, 0, nullptr);
+}
+
+void VulkanGraphicsPipeline::bind(VkCommandBuffer cmdBuf) {
+  vkCmdBindPipeline(cmdBuf, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pipeline);
 }
 
 void VulkanGraphicsPipeline::allocateDescriptorSets(u32 descCount, std::vector<VkDescriptorSet>& descriptorSets) {
@@ -50,20 +88,34 @@ VkCullModeFlags VulkanGraphicsPipeline::getCullMode() const {
 
 VkPipeline VulkanGraphicsPipeline::createPipeline(
   GLFWwindow* window,
+  VkShaderModule vs,
+  VkShaderModule fs,
   VkFormat colorFormat,
   VkFormat depthFormat,
-  VkCompareOp depthCompareOp
+  VkCompareOp depthCompareOp,
+  VkSpecializationInfo* specInfoVS,
+  VkSpecializationInfo* specInfoFS
 ) {
-  std::array<VkPipelineShaderStageCreateInfo, 2> shaderStageInfos{};
-  shaderStageInfos[0].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-  shaderStageInfos[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
-  shaderStageInfos[0].module = m_vs.shaderModule;
-  shaderStageInfos[0].pName = "main";
-
-  shaderStageInfos[1].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-  shaderStageInfos[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
-  shaderStageInfos[1].module = m_fs.shaderModule;
-  shaderStageInfos[1].pName = "main";
+  std::array<VkPipelineShaderStageCreateInfo, 2> shaderStageInfos{
+    VkPipelineShaderStageCreateInfo {
+      .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+      .pNext = nullptr,
+      .flags = 0,
+      .stage = VK_SHADER_STAGE_VERTEX_BIT,
+      .module = vs,
+      .pName = "main",
+      .pSpecializationInfo = specInfoVS,
+    },
+    {
+      .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+      .pNext = nullptr,
+      .flags = 0,
+      .stage = VK_SHADER_STAGE_FRAGMENT_BIT,
+      .module = fs,
+      .pName = "main",
+      .pSpecializationInfo = specInfoFS,
+    }
+  };
 
   VkPipelineVertexInputStateCreateInfo vertexInputStateInfo{};
   vertexInputStateInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;

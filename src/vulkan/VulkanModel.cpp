@@ -112,6 +112,97 @@ void VulkanModel::recordCommandBuffer(VkCommandBuffer cmdBuf, VulkanGraphicsPipe
     sizeof(VkDrawIndirectCommand));    // stride between VkDrawIndirectCommand elements
 }
 
+void VulkanModel::recordCommandBufferIndirect(VkCommandBuffer cmdBuf, VkPipelineLayout pipelineLayout, u32 imageIndex) {
+  vkCmdBindDescriptorSets(cmdBuf, VK_PIPELINE_BIND_POINT_GRAPHICS,
+              pipelineLayout,
+              0,     // firstSet
+              1,     // descriptorSetCount
+              &m_descriptorSets[0][imageIndex],
+              0,	   // dynamicOffsetCount
+              NULL); // pDynamicOffsets
+
+  recordCommandBufferIndirect(cmdBuf);
+}
+
+void VulkanModel::recordCommandBufferIndirect(VkCommandBuffer cmdBuf) {
+  vkCmdDrawIndirect(cmdBuf,
+    m_indirectBuffer.m_buffer,
+    0,                                 // offset inside the indirect buffer
+    static_cast<u32>(m_meshes.size()), // number of VkDrawIndirectCommand
+    sizeof(VkDrawIndirectCommand));    // stride between VkDrawIndirectCommand elements
+}
+
+u32 VulkanModel::getNumMeshes() const {
+  return m_meshes.size();
+}
+
+const std::vector<mat4> &VulkanModel::getTransformations() const {
+  return m_transformations;
+}
+
+void VulkanModel::updateModelDesc(ModelDesc& md) {
+  using enum CoreMaterial::TextureType;
+
+  md.m_vb = m_vb.m_buffer;
+  md.m_ib = m_ib.m_buffer;
+  md.m_metaData = m_metaData.m_buffer;
+	md.m_uniforms.resize(m_core->getNumImages());
+
+	for (u32 imageIndex = 0; imageIndex < m_core->getNumImages(); imageIndex++)
+    md.m_uniforms[imageIndex] = m_uniformBuffers[imageIndex].m_buffer;
+
+  if (m_isDescriptorIndexing) {
+    md.m_materials.resize(m_materials.size());
+
+    for (size_t i = 0; i < m_materials.size(); i++) {
+      if (m_materials[i].textures[TextureType_Base]) {
+        auto* diffuseTex = static_cast<VulkanTexture*>(m_materials[i].textures[TextureType_Base]);
+        assert(diffuseTex->m_core);
+
+        md.m_materials[i].m_sampler = diffuseTex->m_sampler;
+        md.m_materials[i].m_imageView = diffuseTex->m_imageView;
+      } else {
+        error("No diffuse texture in material [{}]", i);
+      }
+    }
+  } else {
+    md.m_materials.resize(m_meshes.size());
+  }
+
+	md.m_ranges.resize(m_meshes.size());
+
+	u32 numSubmeshes = m_meshes.size();
+
+	for (u32 submeshIndex = 0; submeshIndex < numSubmeshes; submeshIndex++) {
+    if (!m_isDescriptorIndexing) {
+      int materialIndex = m_meshes[submeshIndex].materialIndex;
+
+      if (materialIndex >= 0 && m_materials[materialIndex].textures[TextureType_Base]) {
+        auto* diffuseTex = (VulkanTexture*)m_materials[materialIndex].textures[TextureType_Base];
+        md.m_materials[submeshIndex].m_sampler = diffuseTex->m_sampler;
+        md.m_materials[submeshIndex].m_imageView = diffuseTex->m_imageView;
+      } else {
+        error("No diffuse texture in material [{}]", materialIndex);
+      }
+    }
+
+		md.m_ranges[submeshIndex].m_vbRange = {
+      .m_offset = m_alignedMeshes[submeshIndex].vertexBufferOffset,
+      .m_range = m_alignedMeshes[submeshIndex].vertexBufferRange,
+    };
+
+		md.m_ranges[submeshIndex].m_ibRange = {
+      .m_offset = m_alignedMeshes[submeshIndex].indexBufferOffset,
+      .m_range = m_alignedMeshes[submeshIndex].indexBufferRange,
+    };
+
+		md.m_ranges[submeshIndex].m_uniformRange = {
+      .m_offset = submeshIndex * UNIFORM_BUFFER_SIZE,
+      .m_range = UNIFORM_BUFFER_SIZE,
+    };
+	}
+}
+
 void VulkanModel::update(u32 imageIndex, const mat4& transformation) {
 	std::vector<mat4> transformations(m_meshes.size());
 
@@ -149,6 +240,13 @@ void VulkanModel::populateBuffers(std::vector<Vertex>& vertices, std::vector<u32
   createBuffers(vertices, indices);
 }
 
+void VulkanModel::afterLoad() {
+  m_transformations.resize(m_meshes.size());
+
+  for (size_t i = 0; i < m_meshes.size(); i++)
+    m_transformations[i] = m_meshes[i].trans;
+}
+
 void VulkanModel::updateAlignedMeshesArray() {
 	VkDeviceSize alignment = m_core->getPhysicalDeviceLimits().minStorageBufferOffsetAlignment;
 
@@ -173,7 +271,6 @@ void VulkanModel::updateAlignedMeshesArray() {
 		baseIndexOffset = AlignUpToMultiple(baseIndexOffset, alignment);
 	}
 }
-
 
 void VulkanModel::createBuffers(std::vector<Vertex>& vertices, std::vector<u32>& indices) {
   // The size of the buffer can be calculated by taking the offset of the last segment
@@ -255,69 +352,6 @@ void VulkanModel::createIndirectBuffer() {
   }
 
   m_indirectBuffer = m_core->createIndirectBuffer(drawCommands.data(), drawCommands.size() * sizeof(VkDrawIndirectCommand));
-}
-
-void VulkanModel::updateModelDesc(ModelDesc& md) {
-  using enum CoreMaterial::TextureType;
-
-  md.m_vb = m_vb.m_buffer;
-  md.m_ib = m_ib.m_buffer;
-  md.m_metaData = m_metaData.m_buffer;
-	md.m_uniforms.resize(m_core->getNumImages());
-
-	for (u32 imageIndex = 0; imageIndex < m_core->getNumImages(); imageIndex++)
-    md.m_uniforms[imageIndex] = m_uniformBuffers[imageIndex].m_buffer;
-
-  if (m_isDescriptorIndexing) {
-    md.m_materials.resize(m_materials.size());
-
-    for (size_t i = 0; i < m_materials.size(); i++) {
-      if (m_materials[i].textures[TextureType_Base]) {
-        auto* diffuseTex = static_cast<VulkanTexture*>(m_materials[i].textures[TextureType_Base]);
-        assert(diffuseTex->m_core);
-
-        md.m_materials[i].m_sampler = diffuseTex->m_sampler;
-        md.m_materials[i].m_imageView = diffuseTex->m_imageView;
-      } else {
-        error("No diffuse texture in material [{}]", i);
-      }
-    }
-  } else {
-    md.m_materials.resize(m_meshes.size());
-  }
-
-	md.m_ranges.resize(m_meshes.size());
-
-	u32 numSubmeshes = m_meshes.size();
-
-	for (u32 submeshIndex = 0; submeshIndex < numSubmeshes; submeshIndex++) {
-    if (!m_isDescriptorIndexing) {
-      int materialIndex = m_meshes[submeshIndex].materialIndex;
-
-      if (materialIndex >= 0 && m_materials[materialIndex].textures[TextureType_Base]) {
-        auto* diffuseTex = (VulkanTexture*)m_materials[materialIndex].textures[TextureType_Base];
-        md.m_materials[submeshIndex].m_sampler = diffuseTex->m_sampler;
-        md.m_materials[submeshIndex].m_imageView = diffuseTex->m_imageView;
-      } else {
-        error("No diffuse texture in material [{}]", materialIndex);
-      }
-    }
-
-		md.m_ranges[submeshIndex].m_vbRange = {
-      .m_offset = m_alignedMeshes[submeshIndex].vertexBufferOffset,
-      .m_range = m_alignedMeshes[submeshIndex].vertexBufferRange,
-    };
-
-		md.m_ranges[submeshIndex].m_ibRange = {
-      .m_offset = m_alignedMeshes[submeshIndex].indexBufferOffset,
-      .m_range = m_alignedMeshes[submeshIndex].indexBufferRange,
-    };
-
-		md.m_ranges[submeshIndex].m_uniformRange = {
-      .m_offset = submeshIndex * UNIFORM_BUFFER_SIZE,
-      .m_range = UNIFORM_BUFFER_SIZE,
-    };
-	}
 }
 
 } // namespace lve

@@ -364,6 +364,10 @@ u32 VulkanCore::getNumImages() const {
   return static_cast<u32>(m_images.size());
 }
 
+u32 VulkanCore::getMaximumUniformBufferSize() const {
+  return m_physDevices.selected().m_devProps.limits.maxUniformBufferRange;
+}
+
 GLFWwindow* VulkanCore::getWindow() const {
   return m_window;
 }

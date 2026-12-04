@@ -25,7 +25,13 @@ public:
 	void recordCommandBuffer(VkCommandBuffer cmdBuf, VulkanGraphicsPipeline2& pipeline, u32 imageIndex);
 	void recordCommandBuffer(VkCommandBuffer cmdBuf, VulkanGraphicsPipeline3& pipeline, u32 imageIndex);
 	void recordCommandBuffer(VkCommandBuffer cmdBuf, VulkanGraphicsPipeline4& pipeline, u32 imageIndex);
+	void recordCommandBufferIndirect(VkCommandBuffer cmdBuf, VkPipelineLayout pipelineLayout, u32 imageIndex);
+	void recordCommandBufferIndirect(VkCommandBuffer cmdBuf);
 
+  u32 getNumMeshes() const;
+  const std::vector<mat4>& getTransformations() const;
+
+	void updateModelDesc(ModelDesc& md);
 	void update(u32 imageIndex, const mat4& transformation);
 
 	const VulkanBufferAndMemory* getVB() const;
@@ -46,6 +52,7 @@ private:
 	size_t m_vertexSize = 0;	// sizeof(Vertex) OR sizeof(SkinnedVertex)
   bool m_isDescriptorIndexing;
 	std::vector<VulkanTexture*> m_materialsVulkanTextures;
+	std::vector<mat4> m_transformations;
 
 	struct VulkanMeshEntry {
 		size_t vertexBufferOffset = 0;
@@ -59,13 +66,12 @@ private:
 private:
   Texture* allocateTexture2D() override;
   void populateBuffers(std::vector<Vertex>& vertices, std::vector<u32>& indices) override;
+  void afterLoad() override;
 
   void updateAlignedMeshesArray();
   void createBuffers(std::vector<Vertex>& vertices, std::vector<u32>& indices);
   void createMetadataBuffer();
   void createIndirectBuffer();
-
-	void updateModelDesc(ModelDesc& md);
 };
 
 } // namespace lve

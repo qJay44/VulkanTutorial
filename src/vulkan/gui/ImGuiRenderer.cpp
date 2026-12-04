@@ -63,6 +63,10 @@ void ImGuiRenderer::update() {
   ImGui::Begin("Settings", nullptr);
   ImGui::Text("Application average %.2f ms/frame (%.1f FPS)", 1000.f / io.Framerate, io.Framerate);
 
+  static const char* lightingModeNames[] = {"Unlit", "Normals", "Ambient", "Full"};
+  for (size_t i = 0; i < 4; i++)
+    ImGui::RadioButton(lightingModeNames[i], (int*)&m_app->m_lightingMode, i);
+
   if (ImGui::CollapsingHeader("Camera")) {
     auto& cam = m_app->m_camera;
 

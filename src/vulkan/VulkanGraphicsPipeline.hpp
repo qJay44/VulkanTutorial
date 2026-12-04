@@ -9,9 +9,24 @@ class VulkanGraphicsPipeline {
 public:
   VulkanGraphicsPipeline() = default;
 
-  void init(VulkanCore& core, VkDescriptorPool descPool, const fspath& vsPath, const fspath& fsPath);
+  void init(
+    VulkanCore& core,
+    VkDescriptorPool descPool,
+    const fspath& vsPath,
+    const fspath& fsPath
+  );
+
+  void init(
+    VulkanCore& core,
+    VkDescriptorPool descPool,
+    VkShaderModule vs,
+    VkShaderModule fs,
+    VkSpecializationInfo* specInfoVS,
+    VkSpecializationInfo* specInfoFS
+  );
 
   void bind(VkCommandBuffer cmdBuf, VkDescriptorSet& descriptorSet);
+  void bind(VkCommandBuffer cmdBuf);
   void allocateDescriptorSets(u32 descCount, std::vector<VkDescriptorSet>& descriptorSets);
 
   void destroy();
@@ -35,9 +50,13 @@ private:
   // Why return, and not write directly to [m_pipeline]?
   VkPipeline createPipeline(
     GLFWwindow* window,
+    VkShaderModule vs,
+    VkShaderModule fs,
     VkFormat colorFormat,
     VkFormat depthFormat,
-    VkCompareOp depthCompareOp
+    VkCompareOp depthCompareOp,
+    VkSpecializationInfo* specInfoVS,
+    VkSpecializationInfo* specInfoFS
   );
 };
 

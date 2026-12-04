@@ -37,6 +37,7 @@ protected:
 protected:
   [[nodiscard]] virtual Texture* allocateTexture2D() = 0;
   virtual void populateBuffers(std::vector<Vertex>& vertices, std::vector<u32>& indices) = 0;
+  virtual void afterLoad() = 0;
 
 private:
   static Texture* m_fallbackTexture;

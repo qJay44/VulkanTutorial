@@ -190,6 +190,7 @@ void CoreModel::loadAssimp(const fspath& path) {
      m_scene->mNumSkeletons));
 
   processData(path);
+  afterLoad();
 }
 
 void CoreModel::processData(const fspath& path) {

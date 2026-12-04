@@ -76,9 +76,8 @@ VulkanApp::VulkanApp(const char* appName) {
 
   createShaders();
   createDescriptorPool();
-  createComputePipeline();
-  createGraphicsPipeline(m_window);
-  // createModel();
+  createModel();
+  createPipeline();
   createSkybox("res/tex/skyboxes/ect/cedar_bridge_sunset_1_4k.hdr");
 
   allocateCommandBuffers();
@@ -96,10 +95,9 @@ VulkanApp::~VulkanApp() {
   freeCommandBuffers();
 
   destroySkybox();
-  destroyComputePipeline();
-  destroyGraphicsPipeline();
+  destroyPipeline();
   destroyDescriptorPool();
-  // destroyModel();
+  destroyModel();
   destroyShaders();
 
   m_gui.destroy();
@@ -141,11 +139,11 @@ void VulkanApp::render() {
     if (m_showGui) {
       m_gui.update();
       auto guiCmdBuf = m_gui.prepareCommandBuffer(imageIndex);
-      VkCommandBuffer cmdBufs[] = {m_cmdBufs.withGui[imageIndex], guiCmdBuf};
+      VkCommandBuffer cmdBufs[] = {m_cmdBufs[m_lightingMode].withGui[imageIndex], guiCmdBuf};
 
       m_pQueue->submitAsync(&cmdBufs[0], 2, imageIndex);
     } else {
-      m_pQueue->submitAsync(m_cmdBufs.withoutGui[imageIndex], imageIndex);
+      m_pQueue->submitAsync(m_cmdBufs[m_lightingMode].withoutGui[imageIndex], imageIndex);
     }
 
     m_pQueue->present(imageIndex);
@@ -158,51 +156,38 @@ void VulkanApp::createShaders() {
 }
 
 void VulkanApp::createModel() {
-  // m_model.init(&m_core);
-  // m_model.loadAssimp("res/models/dragon/scene.gltf");
+  m_model.init(&m_core);
+  m_model.loadAssimp("res/models/dragon/scene.gltf");
 }
+
 void VulkanApp::createDescriptorPool() {
-  u32 textureCount = 50;
-  u32 uniformBufferCount = 50;
-  u32 storageBufferCount = 50;
-  u32 storageImageCount  = textureCount;
-  u32 maxSets = m_numImages * 2; // Compute pipeline and Fullscreen pipeline both per image
+  u32 maxSets = m_numImages * LightingProgram::LightingMode_NumLightingMode; // 4 pipelines (lightmodes) per image
 
-  m_sharedDescPool = m_core.createDescriptorPool(textureCount, uniformBufferCount, storageBufferCount, storageImageCount, maxSets);
+  u32 textureCount       = maxSets * LightingProgram::MAX_TEXTURES;
+  u32 uniformBufferCount = maxSets * 2; // UBO: matrices, light
+  u32 storageBufferCount = maxSets * 3; // SSBO: vertices, indices, metadatas
+  u32 storageImageCount  = maxSets * 0;
+
+  m_descriptorPool = m_core.createDescriptorPool(textureCount, uniformBufferCount, storageBufferCount, storageImageCount, maxSets);
 }
 
-void VulkanApp::createComputePipeline() {
-  VkImageUsageFlags usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT;
-  VkFormat format = VK_FORMAT_R8G8B8A8_UNORM;
+void VulkanApp::createPipeline() {
+  u32 maxUniformBufferSize = m_core.getMaximumUniformBufferSize();
+  [[maybe_unused]] u32 maxNumMeshes = maxUniformBufferSize / sizeof(LightingProgram::UniformDataVS);
+  assert(m_model.getNumMeshes() <= maxNumMeshes);
 
-  m_csOutput = new VulkanTexture(&m_core);
-  m_core.createTexture2D(m_csOutput, m_csOutputSize, usage, format);
+  size_t uniformBufferSizeVS = m_model.getNumMeshes() * sizeof(LightingProgram::UniformDataVS);
+  size_t uniformBufferSizeFS = sizeof(LightingProgram::UniformDataFS);
+  m_core.createUniformBuffers(m_uniformBuffersVS, uniformBufferSizeVS);
+  m_core.createUniformBuffers(m_uniformBuffersFS, uniformBufferSizeFS);
 
-  // m_texGenComputePipeline.init(m_core, m_sharedDescPool, "src/shaders/compute/spiral_galaxy.comp");
-  m_texGenComputePipeline.init(m_core, m_sharedDescPool, "src/shaders/compute/flux_core.comp");
-  m_core.createUniformBuffers(m_ubos, sizeof(UniformData));
-  m_texGenComputePipeline.allocateDescriptorSets(m_texGenDescSets);
-  m_texGenComputePipeline.updateDescriptorSets(m_texGenDescSets, *m_csOutput, m_ubos);
-}
+  ModelDesc md;
+  m_model.updateModelDesc(md);
 
-void VulkanApp::createGraphicsPipeline(GLFWwindow* window) {
-  (void)window;
-  // m_scenePipeline = new VulkanGraphicsPipeline4(VulkanGraphicsPipeline4::PipelineDescriptor{
-  //   .device = m_device,
-  //   .window = window,
-  //   .vs = m_vs.shaderModule,
-  //   .fs = m_fs.shaderModule,
-  //   .numImages = m_numImages,
-  //   .colorFormat = m_core.getSwapchainSurfaceFormat().format,
-  //   .depthFormat = m_core.getDepthFormat(),
-  //   .isVB = true,
-  //   .isIB = true,
-  //   .isUniform = true,
-  //   .isTex2D = true,
-  // });
-  m_fsQuadPipeline.init(m_core, m_sharedDescPool, "src/shaders/fullscreen.vert", "src/shaders/fullscreen.frag");
-  m_fsQuadPipeline.allocateDescriptorSets(m_numImages, m_fsQuadDescSets);
-  m_fsQuadPipeline.updateDescriptorSets(m_fsQuadDescSets, *m_csOutput);
+  for (u32 i = 0; i < LightingProgram::LightingMode_NumLightingMode; i++) {
+    m_pipelines[i].init(m_core, m_descriptorPool, m_vs.shaderModule, m_fs.shaderModule, (LightingProgram::LightingMode)i);
+    m_pipelines[i].updateDescriptorSets(md, m_uniformBuffersVS, m_uniformBuffersFS);
+  }
 }
 
 void VulkanApp::createSkybox(const fspath &path) {
@@ -210,81 +195,27 @@ void VulkanApp::createSkybox(const fspath &path) {
 }
 
 void VulkanApp::allocateCommandBuffers() {
-  m_cmdBufs.withGui.resize(m_numImages);
-  m_core.allocateCommandBuffers(m_numImages, m_cmdBufs.withGui.data());
+  for (auto& cmdBuf : m_cmdBufs) {
+    cmdBuf.withGui.resize(m_numImages);
+    m_core.allocateCommandBuffers(m_numImages, cmdBuf.withGui.data());
 
-  m_cmdBufs.withoutGui.resize(m_numImages);
-  m_core.allocateCommandBuffers(m_numImages, m_cmdBufs.withoutGui.data());
+    cmdBuf.withoutGui.resize(m_numImages);
+    m_core.allocateCommandBuffers(m_numImages, cmdBuf.withoutGui.data());
+  }
 }
 
 void VulkanApp::recordCommandBuffersGeneral() {
-  // m_model.createDescriptorSets(*m_scenePipeline);
-  recordCommandBuffers(false, m_cmdBufs.withGui);
-  recordCommandBuffers(true, m_cmdBufs.withoutGui);
+  for (u32 i = 0; i < LightingProgram::LightingMode_NumLightingMode; i++) {
+    recordCommandBuffers(i, false, m_cmdBufs[i].withGui);
+    recordCommandBuffers(i, true, m_cmdBufs[i].withoutGui);
+  }
 }
 
-void VulkanApp::recordCommandBuffers(bool withSecondBarrier, std::vector<VkCommandBuffer>& cmdBufs) {
-  // for (size_t i = 0; i < cmdBufs.size(); i++) {
-  //   auto& cmdBuf = cmdBufs[i];
-
-  //   wrappers::beginCommandBuffer(cmdBuf, VK_COMMAND_BUFFER_USAGE_SIMULTANEOUS_USE_BIT);
-
-  //   wrappers::imageMemBarrier(
-  //     cmdBuf,
-  //     m_core.getImage(i),
-  //     m_core.getSwapchainSurfaceFormat().format,
-  //     1,
-  //     VK_IMAGE_LAYOUT_UNDEFINED,
-  //     VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL
-  //   );
-
-  //   beginRendering(cmdBuf, i);
-
-  //   m_scenePipeline->bind(cmdBuf);
-  //   m_model.recordCommandBuffer(cmdBuf, *m_scenePipeline, i);
-  //   m_skybox.recordCommandBuffer(cmdBuf, i);
-
-  //   endRendering(cmdBuf);
-
-  //   if (withSecondBarrier) {
-  //     wrappers::imageMemBarrier(
-  //       cmdBuf,
-  //       m_core.getImage(i),
-  //       m_core.getSwapchainSurfaceFormat().format,
-  //       1,
-  //       VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-  //       VK_IMAGE_LAYOUT_PRESENT_SRC_KHR
-  //     );
-  //   }
-
-  //   wrappers::endCommandBuffer(cmdBuf);
-  // }
-
-  u32 groupX = (m_csOutputSize.width  + 15) / 16;
-  u32 groupY = (m_csOutputSize.height + 15) / 16;
-
+void VulkanApp::recordCommandBuffers(u32 lightingMode, bool withSecondBarrier, std::vector<VkCommandBuffer>& cmdBufs) {
   for (size_t i = 0; i < cmdBufs.size(); i++) {
     auto& cmdBuf = cmdBufs[i];
 
     wrappers::beginCommandBuffer(cmdBuf, VK_COMMAND_BUFFER_USAGE_SIMULTANEOUS_USE_BIT);
-
-    m_csOutput->imageMemoryBarrier(cmdBuf,
-        VK_IMAGE_LAYOUT_GENERAL,               // new layout
-        VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, // srcStage: last use was sampling
-        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT); // dstStage: next use is compute write
-
-    m_texGenComputePipeline.recordCommandBuffer(
-      m_texGenDescSets[i],
-      cmdBuf,
-      groupX,
-      groupY,
-      1
-    );
-
-    m_csOutput->imageMemoryBarrier(cmdBuf,
-        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, // new layout
-        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,     // srcStage: last use was compute write
-        VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);   // dstStage: next use is sampling
 
     wrappers::imageMemBarrier(
       cmdBuf,
@@ -297,8 +228,9 @@ void VulkanApp::recordCommandBuffers(bool withSecondBarrier, std::vector<VkComma
 
     beginRendering(cmdBuf, i);
 
-    m_fsQuadPipeline.bind(cmdBuf, m_fsQuadDescSets[i]);
-    m_fsQuadPipeline.recordCommandBuffer(cmdBuf);
+    m_pipelines[lightingMode].bind(i, cmdBuf);
+    m_model.recordCommandBufferIndirect(cmdBuf);
+    m_skybox.recordCommandBuffer(cmdBuf, i);
 
     endRendering(cmdBuf);
 
@@ -320,8 +252,11 @@ void VulkanApp::recordCommandBuffers(bool withSecondBarrier, std::vector<VkComma
 }
 
 void VulkanApp::freeCommandBuffers() {
-  m_core.freeCommandBuffers(static_cast<u32>(m_cmdBufs.withGui.size()), m_cmdBufs.withGui.data());
-  m_core.freeCommandBuffers(static_cast<u32>(m_cmdBufs.withoutGui.size()), m_cmdBufs.withoutGui.data());
+  for (auto& cmdBuf : m_cmdBufs) {
+    m_core.freeCommandBuffers(static_cast<u32>(cmdBuf.withGui.size()), cmdBuf.withGui.data());
+    m_core.freeCommandBuffers(static_cast<u32>(cmdBuf.withoutGui.size()), cmdBuf.withoutGui.data());
+  }
+
   dprint("Freed command buffers");
 }
 
@@ -345,26 +280,45 @@ void VulkanApp::updateCameraInput(float dt) {
 }
 
 void VulkanApp::updateUniformBuffers(u32 imageIndex) {
-  // static float foo = 0.f;
-  // mat4 translate{1.f};
-  // mat4 rotate = glm::rotate(mat4(1.f), glm::radians(foo), glm::normalize(vec3(0.f, 1.f, 0.f)));
-  // mat4 scale  = glm::scale(mat4(1.f), vec3(0.01f));
-  // mat4 world{1.f};
-  // world = translate * rotate * scale;
+  static float foo = 0.f;
 
-  // mat4 vp = m_camera.proj * m_camera.view;
-  // mat4 vp_NoTranslate = m_camera.proj * mat4(mat3(m_camera.view));
-  // mat4 wvp = vp * world;
+  mat4 translate{1.f};
+  mat4 rotate = glm::rotate(mat4(1.f), glm::radians(foo), glm::normalize(vec3(0.f, 1.f, 0.f)));
+  mat4 scale  = glm::scale(mat4(1.f), vec3(0.01f));
+  mat4 world{1.f};
+  world = translate * rotate * scale;
 
-  // m_model.update(imageIndex, wvp);
-  // m_skybox.update(imageIndex, vp_NoTranslate);
+  mat4 vp = m_camera.proj * m_camera.view;
+  mat4 vp_NoTranslate = m_camera.proj * mat4(mat3(m_camera.view));
+  mat4 wvp = vp * world;
 
-  // foo += 0.001f;
-  UniformData ud = {
-    .time = (float)glfwGetTime(),
-  };
+  vec4 lightColor{1.f};
+  vec4 ambientLight{0.1f};
+  float lightYaw = glm::radians(-45.f);
+  float lightPitch = glm::radians(15.f);
+  vec3 lightDir = normalize(vec3{
+      cos(lightYaw) * cos(lightPitch),
+      sin(lightPitch),
+      sin(lightYaw) * cos(lightPitch)
+    });
 
-  m_ubos[imageIndex].update(m_device, &ud, sizeof(UniformData));
+  m_model.update(imageIndex, wvp);
+  m_skybox.update(imageIndex, vp_NoTranslate);
+
+  // Pipeline independent update, maybe make a static method
+  m_pipelines[0].updateUniformBuffers(
+    imageIndex,
+    wvp,
+    world,
+    m_model.getTransformations(),
+    ambientLight,
+    lightDir,
+    lightColor,
+    m_uniformBuffersVS,
+    m_uniformBuffersFS
+  );
+
+  foo += 0.001f;
 }
 
 void VulkanApp::beginRendering(VkCommandBuffer cmdBuf, u32 imageIndex) {
@@ -387,24 +341,18 @@ void VulkanApp::destroySkybox() {
   m_skybox.destroy();
 }
 
-void VulkanApp::destroyGraphicsPipeline() {
-  // delete m_scenePipeline;
-  m_fsQuadPipeline.destroy();
+void VulkanApp::destroyPipeline() {
+  for (LightingProgram& p : m_pipelines)
+    p.destroy();
+
+  for (VulkanBufferAndMemory& ubo : m_uniformBuffersVS) ubo.destroy(m_device);
+  for (VulkanBufferAndMemory& ubo : m_uniformBuffersFS) ubo.destroy(m_device);
+
   dprint("Destroyed graphics pipeline");
 }
 
-void VulkanApp::destroyComputePipeline() {
-  m_texGenComputePipeline.destroy();
-  m_csOutput->destroy();
-
-  for (VulkanBufferAndMemory& ubo : m_ubos)
-    ubo.destroy(m_device);
-
-  dprint("Destroyed compute pipeline");
-}
-
 void VulkanApp::destroyDescriptorPool() {
-  vkDestroyDescriptorPool(m_device, m_sharedDescPool, nullptr);
+  vkDestroyDescriptorPool(m_device, m_descriptorPool, nullptr);
   dprint("Destroyed shared descriptor pool");
 }
 
