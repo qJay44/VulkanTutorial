@@ -7,6 +7,7 @@
 #include <assimp/postprocess.h>
 #include <assimp/DefaultLogger.hpp>
 #include <assimp/GltfMaterial.h>
+#include <glm/gtc/type_ptr.hpp>
 
 #include "utils/clrp.hpp"
 
@@ -66,14 +67,7 @@ vec3 ToGLM(const aiVector3D& aiVec) {
 }
 
 mat4 ToGLM(const aiMatrix4x4& aiMat) {
-  mat4 m;
-
-  m[0][0] = aiMat.a1; m[1][0] = aiMat.a2; m[2][0] = aiMat.a3; m[3][0] = aiMat.a4;
-  m[0][1] = aiMat.b1; m[1][1] = aiMat.b2; m[2][1] = aiMat.b3; m[3][1] = aiMat.b4;
-  m[0][2] = aiMat.c1; m[1][2] = aiMat.c2; m[2][2] = aiMat.c3; m[3][2] = aiMat.c4;
-  m[0][3] = aiMat.d1; m[1][3] = aiMat.d2; m[2][3] = aiMat.d3; m[3][3] = aiMat.d4;
-
-  return m;
+  return glm::transpose(glm::make_mat4x4(&aiMat.a1));
 }
 
 u32 CountValidFaces(const aiMesh& mesh) {
@@ -232,6 +226,8 @@ void CoreModel::writeVerticesAndIndicesData(u32 numVertices, u32 numIndices) {
   for (u32 meshIdx = 0; meshIdx < m_scene->mNumMeshes; meshIdx++) {
     const aiMesh* mesh = m_scene->mMeshes[meshIdx];
 
+    assimpLogger->debug(std::format("Mesh [{}]: [{}]", meshIdx, mesh->mName.C_Str()));
+
     if (mesh->GetNumUVChannels() > 1)
       assimpLogger->warn(std::format("Mesh has [{}] UV channels (expected 1)", mesh->GetNumUVChannels()));
 
@@ -292,22 +288,23 @@ void CoreModel::writeMaterialsData(const fspath& path) {
 }
 
 void CoreModel::writeMeshTransformations(const aiNode* node, mat4 parentTransformation) {
-  assimpLogger->info(std::format("Traversing node [{}]", node->mName.C_Str()));
+  assimpLogger->verboseDebug(std::format("Traversing node [{}]", node->mName.C_Str()));
   mat4 nodeTransformation = ToGLM(node->mTransformation);
   mat4 combinedTransformation = parentTransformation * nodeTransformation;
 
   if (node->mNumMeshes) {
     for (u32 i = 0; i < node->mNumMeshes; i++) {
-      m_meshes[i].trans = combinedTransformation;
+      u32 meshIdx = node->mMeshes[i];
+      m_meshes[meshIdx].trans = combinedTransformation;
       std::string nodeName(node->mName.C_Str());
 
       if (m_meshNameToMeshIndex.contains(nodeName)) {
         u32 oldIdx = m_meshNameToMeshIndex[nodeName];
-        if (i != oldIdx)
+        if (meshIdx != oldIdx)
           assimpLogger->warn(std::format("Node [{}] already mapped to index [{}], new index is [{}]", nodeName, oldIdx, i));
       } else {
-        m_meshNameToMeshIndex[nodeName] = i;
-        assimpLogger->info(std::format("Node [{}] mapped to mesh index [{}]", nodeName, i));
+        m_meshNameToMeshIndex[nodeName] = meshIdx;
+        assimpLogger->verboseDebug(std::format("Node [{}] mapped to mesh index [{}]", nodeName, meshIdx));
       }
     }
   }
@@ -342,7 +339,7 @@ void CoreModel::loadDiffuseTexture(const fspath& texturesDir, u32 materialIndex)
       CoreMaterial::TextureType_Base
     );
   } else {
-    assimpLogger->warn("No diffuse texture to load");
+    assimpLogger->warn("No diffuse texture to load, using fallback texture instead");
 
     if (!m_fallbackTexture) {
       assimpLogger->info("Loading fallback texture");

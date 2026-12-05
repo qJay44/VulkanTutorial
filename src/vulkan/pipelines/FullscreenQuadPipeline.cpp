@@ -39,7 +39,7 @@ void FullscreenQuadPipeline::recordCommandBuffer(VkCommandBuffer cmdBuf) {
   vkCmdDraw(cmdBuf, vertexCount, instanceCount, firstVertex, firstInstance);
 }
 
-VkDescriptorSetLayout FullscreenQuadPipeline::createDescriptorSetLayout(VulkanCore& core) {
+std::vector<VkDescriptorSetLayout> FullscreenQuadPipeline::createDescriptorSetLayouts(VulkanCore& core) {
   std::vector<VkDescriptorSetLayoutBinding> layoutBindings;
 
   layoutBindings.push_back({
@@ -50,7 +50,7 @@ VkDescriptorSetLayout FullscreenQuadPipeline::createDescriptorSetLayout(VulkanCo
     .pImmutableSamplers = nullptr,
   });
 
-  return core.createDescriptorSetLayout(layoutBindings);
+  return {core.createDescriptorSetLayout(layoutBindings)};
 }
 
 VkCullModeFlags FullscreenQuadPipeline::getCullMode() const {

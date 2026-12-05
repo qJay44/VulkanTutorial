@@ -10,7 +10,6 @@ public:
   enum Binding {
     Binding_VB,
     Binding_IB,
-    Binding_Texture2D,
     Binding_UniformVS,
     Binding_UniformFS,
     Binding_MetaData,
@@ -25,24 +24,18 @@ public:
     LightingMode_NumLightingMode,
   };
 
-  struct UniformDataFS {
-    vec4 ambientLight; // .rgb = color, .a = intensity
-    vec4 lightDir;     // .xyz = direction
-    vec4 lightColor;   // .rgb = color, .a = intensity
-  };
-
-  struct UniformDataVS {
-    mat4 WVP;
-    mat4 normalMatrix;
-  };
-
   static constexpr u32 MAX_TEXTURES = 4096; // NOTE: Choose according to litmits and memory
+
+  static size_t getUniformBuffersSizeVS(size_t numSubmeshes);
+  static size_t getUniformBuffersSizeFS();
 
   LightingProgram() = default;
 
   virtual void init(
     VulkanCore& core,
     VkDescriptorPool descPool,
+    VkDescriptorSetLayout textureDescSetLayout,
+    VkDescriptorSet textureDescSet,
     VkShaderModule vs,
     VkShaderModule fs,
     LightingMode lightingMode
@@ -50,10 +43,13 @@ public:
 
   virtual void destroy();
 
-  void bind(u32 imageIndex, VkCommandBuffer cmdBuf);
+  void bind(u32 imageIndex, VkCommandBuffer cmdBuf, VkDescriptorSet& descSet, u32 baseTextureIndex);
+
+  void allocateDescriptorSets(std::vector<VkDescriptorSet>& descriptorSets);
 
   void updateDescriptorSets(
     const ModelDesc& modelDesc,
+    std::vector<VkDescriptorSet>& descriptorSets,
     std::vector<VulkanBufferAndMemory>& ubosVS,
     std::vector<VulkanBufferAndMemory>& ubosFS
   );
@@ -71,9 +67,24 @@ public:
   );
 
 protected:
-  VkDescriptorSetLayout createDescriptorSetLayout(VulkanCore& core); // override?
+  virtual std::vector<VkDescriptorSetLayout> createDescriptorSetLayouts(VulkanCore& core) override;
+  virtual std::vector<VkPushConstantRange> getPushConstantRange() const override;
 
-  std::vector<VkDescriptorSet> m_descSets;
+private:
+  struct UniformDataFS {
+    vec4 ambientLight; // .rgb = color, .a = intensity
+    vec4 lightDir;     // .xyz = direction
+    vec4 lightColor;   // .rgb = color, .a = intensity
+  };
+
+  struct UniformDataVS {
+    mat4 WVP;
+    mat4 normalMatrix;
+  };
+
+  u32 m_numImages = 0;
+  VkDescriptorSet m_textureDescSet = VK_NULL_HANDLE;
+  VkDescriptorSetLayout m_textureDescSetLayout = VK_NULL_HANDLE;
 };
 
 } // namespace lve

@@ -8,7 +8,7 @@ void VulkanGraphicsPipeline::init(VulkanCore& core, VkDescriptorPool descPool, c
 
   m_vs.createShaderModuleFromText(m_device, vsPath);
   m_fs.createShaderModuleFromText(m_device, fsPath);
-  m_descriptorSetLayout = createDescriptorSetLayout(core);
+  m_descriptorSetLayouts = createDescriptorSetLayouts(core);
 
   m_pipeline = createPipeline(
     core.getWindow(),
@@ -32,7 +32,7 @@ void VulkanGraphicsPipeline::init(
 ) {
   m_device = core.getDevice();
   m_descriptorPool = descPool;
-  m_descriptorSetLayout = createDescriptorSetLayout(core);
+  m_descriptorSetLayouts = createDescriptorSetLayouts(core);
 
   m_pipeline = createPipeline(
     core.getWindow(),
@@ -46,19 +46,23 @@ void VulkanGraphicsPipeline::init(
   );
 }
 
-void VulkanGraphicsPipeline::bind(VkCommandBuffer cmdBuf, VkDescriptorSet& descriptorSet) {
+void VulkanGraphicsPipeline::bind(VkCommandBuffer cmdBuf, VkDescriptorSet descSet) {
+  bind(cmdBuf, std::vector<VkDescriptorSet>{descSet});
+}
+
+void VulkanGraphicsPipeline::bind(VkCommandBuffer cmdBuf, const std::vector<VkDescriptorSet>& descriptorSets) {
   vkCmdBindPipeline(cmdBuf, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pipeline);
-  vkCmdBindDescriptorSets(cmdBuf, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pipelineLayout, 0, 1, &descriptorSet, 0, nullptr);
+  vkCmdBindDescriptorSets(cmdBuf, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pipelineLayout, 0, descriptorSets.size(), descriptorSets.data(), 0, nullptr);
 }
 
 void VulkanGraphicsPipeline::bind(VkCommandBuffer cmdBuf) {
   vkCmdBindPipeline(cmdBuf, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pipeline);
 }
 
-void VulkanGraphicsPipeline::allocateDescriptorSets(u32 descCount, std::vector<VkDescriptorSet>& descriptorSets) {
+void VulkanGraphicsPipeline::allocateDescriptorSets(u32 descCount, std::vector<VkDescriptorSet>& descriptorSets, u32 descSetLayoutIndex) {
   assert(descriptorSets.empty());
 
-  std::vector<VkDescriptorSetLayout> layouts(descCount, m_descriptorSetLayout);
+  std::vector<VkDescriptorSetLayout> layouts(descCount, m_descriptorSetLayouts[descSetLayoutIndex]);
 
   VkDescriptorSetAllocateInfo allocInfo{
     .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
@@ -74,14 +78,21 @@ void VulkanGraphicsPipeline::allocateDescriptorSets(u32 descCount, std::vector<V
   CHECK_VK_RESULT(res, "vkAllocateDescriptorSets");
 }
 
-void VulkanGraphicsPipeline::destroy() {
+void VulkanGraphicsPipeline::destroy(bool destroyLayouts) {
   m_vs.destroy(m_device);
   m_fs.destroy(m_device);
+
+  if (destroyLayouts)
+    for (VkDescriptorSetLayout& layout : m_descriptorSetLayouts)
+      vkDestroyDescriptorSetLayout(m_device, layout, nullptr);
+
   vkDestroyPipelineLayout(m_device, m_pipelineLayout, nullptr);
   vkDestroyPipeline(m_device, m_pipeline, nullptr);
-  vkDestroyDescriptorSetLayout(m_device, m_descriptorSetLayout, nullptr);
 }
 
+std::vector<VkPushConstantRange> VulkanGraphicsPipeline::getPushConstantRange() const {
+  return {};
+}
 VkCullModeFlags VulkanGraphicsPipeline::getCullMode() const {
   return VK_CULL_MODE_BACK_BIT;
 }
@@ -189,8 +200,14 @@ VkPipeline VulkanGraphicsPipeline::createPipeline(
 
   VkPipelineLayoutCreateInfo layoutInfo{};
   layoutInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
-  layoutInfo.setLayoutCount = 1;
-  layoutInfo.pSetLayouts = &m_descriptorSetLayout;
+  layoutInfo.setLayoutCount = m_descriptorSetLayouts.size();
+  layoutInfo.pSetLayouts = m_descriptorSetLayouts.data();
+
+  std::vector<VkPushConstantRange> pushConstantRange = getPushConstantRange();
+  if (!pushConstantRange.empty()) {
+    layoutInfo.pushConstantRangeCount = pushConstantRange.size();
+    layoutInfo.pPushConstantRanges = pushConstantRange.data();
+  }
 
   VkResult res = vkCreatePipelineLayout(m_device, &layoutInfo, nullptr, &m_pipelineLayout);
   CHECK_VK_RESULT(res, "vkCreatePipelineLayout");

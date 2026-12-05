@@ -5,10 +5,16 @@ namespace lve {
 void LightingProgram::init(
   VulkanCore& core,
   VkDescriptorPool descPool,
+  VkDescriptorSetLayout textureDescSetLayout,
+  VkDescriptorSet textureDescSet,
   VkShaderModule vs,
   VkShaderModule fs,
   LightingMode lightingMode
 ) {
+  m_textureDescSetLayout = textureDescSetLayout;
+  m_textureDescSet = textureDescSet;
+  m_numImages = core.getNumImages();
+
   VkSpecializationMapEntry specMapEntry{
     .constantID = 0,
     .offset = 0,
@@ -23,45 +29,60 @@ void LightingProgram::init(
   };
 
   VulkanGraphicsPipeline::init(core, descPool, vs, fs, nullptr, &specInfo);
-  allocateDescriptorSets(core.getNumImages(), m_descSets);
+}
+
+size_t LightingProgram::getUniformBuffersSizeVS(size_t numSubmeshes) {
+  return numSubmeshes * sizeof(UniformDataVS);
+}
+
+size_t LightingProgram::getUniformBuffersSizeFS() {
+  return sizeof(UniformDataFS);
 }
 
 void LightingProgram::destroy() {
-  VulkanGraphicsPipeline::destroy();
+  VulkanGraphicsPipeline::destroy(false);
+  // The first layout was created externally and belongs to the global texture array,
+	// so we don't destroy it here.
+	// The second layout was created by this class, so we destroy it.
+  vkDestroyDescriptorSetLayout(m_device, m_descriptorSetLayouts[1], nullptr);
 }
 
-void LightingProgram::bind(u32 imageIndex, VkCommandBuffer cmdBuf) {
-  VulkanGraphicsPipeline::bind(cmdBuf, m_descSets[imageIndex]);
+void LightingProgram::bind(u32 imageIndex, VkCommandBuffer cmdBuf, VkDescriptorSet& descSet, u32 baseTextureIndex) {
+  (void) imageIndex;
+
+  std::vector<VkDescriptorSet> descSets = {m_textureDescSet, descSet};
+  VulkanGraphicsPipeline::bind(cmdBuf, descSets);
+
+  vkCmdPushConstants(cmdBuf, m_pipelineLayout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(u32), &baseTextureIndex);
+}
+
+void LightingProgram::allocateDescriptorSets(std::vector<VkDescriptorSet>& descriptorSets) {
+	// The first descriptor set layout belongs to the global texture array.
+  // The second descriptor set layout belongs to the per-model data (vertex/index buffers, uniforms, etc). Here
+  // we allocate descriptor sets for the second layout, hence the index 1 in the call below.
+  VulkanGraphicsPipeline::allocateDescriptorSets(m_numImages, descriptorSets, 1);
 }
 
 void LightingProgram::updateDescriptorSets(
   const ModelDesc& modelDesc,
+  std::vector<VkDescriptorSet>& descSets,
   std::vector<VulkanBufferAndMemory>& ubosVS,
   std::vector<VulkanBufferAndMemory>& ubosFS
 ) {
-  std::vector<VkDescriptorBufferInfo> bufferInfo_UniformsVS(m_descSets.size());
+  std::vector<VkDescriptorBufferInfo> bufferInfo_UniformsVS(descSets.size());
 
-  for (size_t i = 0; i < m_descSets.size(); i++) {
+  for (size_t i = 0; i < descSets.size(); i++) {
     bufferInfo_UniformsVS[i].buffer = ubosVS[i].m_buffer;
     bufferInfo_UniformsVS[i].offset = 0;
     bufferInfo_UniformsVS[i].range = VK_WHOLE_SIZE;
   }
 
-  std::vector<VkDescriptorBufferInfo> bufferInfo_UniformsFS(m_descSets.size());
+  std::vector<VkDescriptorBufferInfo> bufferInfo_UniformsFS(descSets.size());
 
-  for (size_t i = 0; i < m_descSets.size(); i++) {
+  for (size_t i = 0; i < descSets.size(); i++) {
     bufferInfo_UniformsFS[i].buffer = ubosFS[i].m_buffer;
     bufferInfo_UniformsFS[i].offset = 0;
     bufferInfo_UniformsFS[i].range = VK_WHOLE_SIZE;
-  }
-
-  u32 textureCount = modelDesc.m_materials.size();
-  std::vector<VkDescriptorImageInfo> imageInfos(textureCount);
-
-  for (size_t i = 0; i < textureCount; i++) {
-    imageInfos[i].sampler = modelDesc.m_materials[i].m_sampler;
-    imageInfos[i].imageView = modelDesc.m_materials[i].m_imageView;
-    imageInfos[i].imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
   }
 
   VkDescriptorBufferInfo bufferInfo_VB{
@@ -82,10 +103,10 @@ void LightingProgram::updateDescriptorSets(
     .range = VK_WHOLE_SIZE,
   };
 
-  std::vector<VkWriteDescriptorSet> writeDescriptorSets(m_descSets.size() * Binding_NumBindings);
+  std::vector<VkWriteDescriptorSet> writeDescriptorSets(descSets.size() * Binding_NumBindings);
 
-  for (u32 i = 0, wdsIdx = 0; i < m_descSets.size(); i++) {
-    VkDescriptorSet dstSet = m_descSets[i];
+  for (u32 i = 0, wdsIdx = 0; i < descSets.size(); i++) {
+    VkDescriptorSet dstSet = descSets[i];
 
     writeDescriptorSets[wdsIdx++] = {
       .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
@@ -110,19 +131,6 @@ void LightingProgram::updateDescriptorSets(
       .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
       .pImageInfo = nullptr,
       .pBufferInfo = &bufferInfo_IB,
-      .pTexelBufferView = nullptr,
-    };
-
-    writeDescriptorSets[wdsIdx++] = {
-      .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
-      .pNext = nullptr,
-      .dstSet = dstSet,
-      .dstBinding = Binding_Texture2D,
-      .dstArrayElement = 0,
-      .descriptorCount = textureCount,
-      .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-      .pImageInfo = imageInfos.data(),
-      .pBufferInfo = nullptr,
       .pTexelBufferView = nullptr,
     };
 
@@ -201,7 +209,7 @@ void LightingProgram::updateUniformBuffers(
   ubosFS[imageIndex].update(m_device, &uboDataFS, sizeof(UniformDataFS));
 }
 
-VkDescriptorSetLayout LightingProgram::createDescriptorSetLayout(VulkanCore& core) {
+std::vector<VkDescriptorSetLayout> LightingProgram::createDescriptorSetLayouts(VulkanCore& core) {
   std::vector<VkDescriptorSetLayoutBinding> layoutBindings{
     {
       .binding = Binding_VB,
@@ -215,13 +223,6 @@ VkDescriptorSetLayout LightingProgram::createDescriptorSetLayout(VulkanCore& cor
       .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
       .descriptorCount = 1,
       .stageFlags = VK_SHADER_STAGE_VERTEX_BIT,
-      .pImmutableSamplers = nullptr,
-    },
-    {
-      .binding = Binding_Texture2D,
-      .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-      .descriptorCount = MAX_TEXTURES,
-      .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT,
       .pImmutableSamplers = nullptr,
     },
     {
@@ -247,7 +248,17 @@ VkDescriptorSetLayout LightingProgram::createDescriptorSetLayout(VulkanCore& cor
     }
   };
 
-  return core.createDescriptorSetLayout(layoutBindings);
+  return {m_textureDescSetLayout, core.createDescriptorSetLayout(layoutBindings)};
+}
+
+std::vector<VkPushConstantRange> LightingProgram::getPushConstantRange() const {
+  return {
+    VkPushConstantRange{
+      .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT,
+      .offset = 0,
+      .size = sizeof(u32)
+    }
+  };
 }
 
 } // namespace lve

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../Camera.hpp"
+#include "BigTextureArray.hpp"
 #include "LightingProgram.hpp"
 #include "VulkanCore.hpp"
 #include "VulkanModel.hpp"
@@ -8,8 +9,6 @@
 #include "VulkanShader.hpp"
 #include "VulkanSkybox.hpp"
 #include "gui/ImGuiRenderer.hpp"
-#include "pipelines/TexGenComputePipeline.hpp"
-#include "pipelines/FullscreenQuadPipeline.hpp"
 
 namespace lve {
 
@@ -26,8 +25,20 @@ public:
 private:
   friend class ImGuiRenderer;
 
-  struct UniformData {
-    float time;
+  struct ModelConfig {
+    fspath path;
+    vec3 pos{};
+    float scale = 1.f;
+  };
+
+  struct ModelContext {
+    VulkanModel m_model;
+    std::vector<VkDescriptorSet> m_descSets;
+    std::vector<VulkanBufferAndMemory> m_uniformBuffersVS;
+    std::vector<VulkanBufferAndMemory> m_uniformBuffersFS;
+    u32 m_baseTextureIndex = 0;
+
+    void destroy(VkDevice device);
   };
 
   GLFWwindow* m_window = nullptr;
@@ -39,17 +50,18 @@ private:
   VulkanShader m_fs;
   VulkanSkybox m_skybox;
 
-  struct {
+  struct CommandBufferContext{
     std::vector<VkCommandBuffer> withGui;
     std::vector<VkCommandBuffer> withoutGui;
-  } m_cmdBufs[LightingProgram::LightingMode_NumLightingMode];
+  };
+  std::vector<std::array<CommandBufferContext, LightingProgram::LightingMode_NumLightingMode>> m_cmdBufs;
 
+  BigTextureArray m_bigTextureArray;
   LightingProgram m_pipelines[LightingProgram::LightingMode_NumLightingMode];
   u32 m_lightingMode = LightingProgram::LightingMode_Full;
-  VulkanModel m_model{true};
+  std::vector<ModelConfig> m_modelConfigs;
+  std::vector<ModelContext> m_modelContexts;
   VkDescriptorPool m_descriptorPool = VK_NULL_HANDLE;
-  std::vector<VulkanBufferAndMemory> m_uniformBuffersVS;
-  std::vector<VulkanBufferAndMemory> m_uniformBuffersFS;
 
   ImGuiRenderer m_gui;
   bool m_showGui = true;
@@ -59,26 +71,37 @@ private:
 
 private:
   void createShaders();
-  void createModel();
+  void createModelsConfigs();
   void createDescriptorPool();
+  void createBigTextureArray();
   void createPipeline();
+  void createModelsContexts();
   void createSkybox(const fspath& path);
+
+  // createModelsContexts() chain
+  void createUniformBuffers(u32 modelIdx);
+  void createDescriptorSets(u32 modelIdx, ModelDesc& md);
+  void updateBaseTextureIndices(std::vector<ModelDesc>& modelDescs);
 
   void allocateCommandBuffers();
   void recordCommandBuffersGeneral();
-  void recordCommandBuffers(u32 lightingMode, bool withSecondBarrier, std::vector<VkCommandBuffer>& cmdBufs);
+  void recordCommandBuffers(u32 modelIdx, u32 lightingMode, bool withSecondBarrier, std::vector<VkCommandBuffer>& cmdBufs);
   void freeCommandBuffers();
 
   void updateCameraInput(float dt);
-  void updateUniformBuffers(u32 imageIndex);
+  void updateUniformBuffers(u32 imageIndex, u32 modelIndex);
 
-  void beginRendering(VkCommandBuffer cmdBuf, u32 imageIndex);
+  void beginRendering(VkCommandBuffer cmdBuf, u32 imageIndex, bool firstCommandBuffer);
   void endRendering(VkCommandBuffer cmdBuf);
 
+  void destroyUniformBuffers(u32 modelIdx);
+  void destroyDescriptorSets(u32 modelIdx, ModelDesc& md);
+
   void destroySkybox();
+  void destroyModelContexts();
   void destroyPipeline();
+  void destroyBigTextureArray();
   void destroyDescriptorPool();
-  void destroyModel();
   void destroyShaders();
 };
 

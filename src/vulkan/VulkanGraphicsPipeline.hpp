@@ -25,26 +25,28 @@ public:
     VkSpecializationInfo* specInfoFS
   );
 
-  void bind(VkCommandBuffer cmdBuf, VkDescriptorSet& descriptorSet);
+  void bind(VkCommandBuffer cmdBuf, VkDescriptorSet descSet);
+  void bind(VkCommandBuffer cmdBuf, const std::vector<VkDescriptorSet>& descSets);
   void bind(VkCommandBuffer cmdBuf);
-  void allocateDescriptorSets(u32 descCount, std::vector<VkDescriptorSet>& descriptorSets);
+  void allocateDescriptorSets(u32 descCount, std::vector<VkDescriptorSet>& descriptorSets, u32 descSetLayoutIndex);
 
-  void destroy();
+  void destroy(bool destroyLayouts);
 
 protected:
   VkDevice m_device = VK_NULL_HANDLE;
+  std::vector<VkDescriptorSetLayout> m_descriptorSetLayouts{VK_NULL_HANDLE};
+  VkPipelineLayout m_pipelineLayout = VK_NULL_HANDLE;
 
 protected:
-  virtual VkDescriptorSetLayout createDescriptorSetLayout(VulkanCore& core) = 0;
+  virtual std::vector<VkDescriptorSetLayout> createDescriptorSetLayouts(VulkanCore& core) = 0;
+  virtual std::vector<VkPushConstantRange> getPushConstantRange() const;
   virtual VkCullModeFlags getCullMode() const;
 
 private:
   VulkanShader m_vs;
   VulkanShader m_fs;
   VkPipeline m_pipeline = VK_NULL_HANDLE;
-  VkPipelineLayout m_pipelineLayout = VK_NULL_HANDLE;
   VkDescriptorPool m_descriptorPool = VK_NULL_HANDLE; // shared pool, don't destroy
-  VkDescriptorSetLayout m_descriptorSetLayout = VK_NULL_HANDLE;
 
 private:
   // Why return, and not write directly to [m_pipeline]?

@@ -225,7 +225,7 @@ VkDescriptorPool VulkanCore::createDescriptorPool(
   VkDescriptorPoolCreateInfo poolInfo{
     .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
     .pNext = nullptr,
-    .flags = 0,
+    .flags = VK_DESCRIPTOR_POOL_CREATE_UPDATE_AFTER_BIND_BIT, // Big texture array requirement
     .maxSets = maxSets,
     .poolSizeCount = static_cast<u32>(poolSizes.size()),
     .pPoolSizes = poolSizes.empty() ? nullptr : poolSizes.data(),
@@ -636,25 +636,31 @@ void VulkanCore::createLogicalDevice() {
   if (physDevice.m_features.tessellationShader == VK_FALSE)
     error("[VulkanCore::createLogicalDevice] The Tessellation Shader is not supported");
 
+  VkPhysicalDeviceDynamicRenderingFeaturesKHR dynamicRenderingFeature{
+    .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_FEATURES_KHR,
+    .pNext = nullptr,
+    .dynamicRendering = VK_TRUE,
+  };
+
+  VkPhysicalDeviceVulkan12Features features12{};
+  features12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
+  features12.pNext = &dynamicRenderingFeature;
+  features12.runtimeDescriptorArray = VK_TRUE;
+  features12.descriptorIndexing = VK_TRUE;
+  features12.shaderSampledImageArrayNonUniformIndexing = VK_TRUE;
+  features12.bufferDeviceAddress = VK_TRUE;
+  features12.descriptorBindingPartiallyBound = VK_TRUE;
+  features12.descriptorBindingSampledImageUpdateAfterBind = VK_TRUE;
+  features12.descriptorBindingVariableDescriptorCount = VK_TRUE;
+
   VkPhysicalDeviceFeatures deviceFeatures{};
   deviceFeatures.geometryShader = VK_TRUE;
   deviceFeatures.tessellationShader = VK_TRUE;
   deviceFeatures.multiDrawIndirect = VK_TRUE;
 
-  VkPhysicalDeviceDescriptorIndexingFeatures descriptorSetIndexingFeatures{};
-  descriptorSetIndexingFeatures.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_INDEXING_FEATURES;
-  descriptorSetIndexingFeatures.runtimeDescriptorArray = VK_TRUE;
-  descriptorSetIndexingFeatures.shaderSampledImageArrayNonUniformIndexing = VK_TRUE;
-
-  VkPhysicalDeviceDynamicRenderingFeaturesKHR dynamicRenderingFeature{
-    .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_FEATURES_KHR,
-    .pNext = &descriptorSetIndexingFeatures,
-    .dynamicRendering = VK_TRUE,
-  };
-
   VkDeviceCreateInfo deviceCreateInfo{
     .sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
-    .pNext = &dynamicRenderingFeature,
+    .pNext = &features12,
     .flags = 0,
     .queueCreateInfoCount = 1,
     .pQueueCreateInfos = &qCreateInfo,

@@ -148,7 +148,8 @@ void VulkanShader::createShaderModuleFromText(VkDevice& device, const fspath& pa
 }
 
 void VulkanShader::destroy(VkDevice device) {
-  vkDestroyShaderModule(device, shaderModule, nullptr);
+  if (shaderModule != VK_NULL_HANDLE)
+    vkDestroyShaderModule(device, shaderModule, nullptr);
 }
 
 } // namespace lve

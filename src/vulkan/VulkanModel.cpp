@@ -14,9 +14,10 @@ size_t AlignUpToMultiple(size_t size, size_t alignment) {
 
 #define UNIFORM_BUFFER_SIZE sizeof(glm::mat4)
 
-VulkanModel::VulkanModel(bool isDescriptorIndexing) : m_isDescriptorIndexing(isDescriptorIndexing) {}
-
-void VulkanModel::init(VulkanCore* core) { m_core = core; }
+void VulkanModel::init(VulkanCore* core, bool isDescriptorIndexing) {
+  m_core = core;
+  m_isDescriptorIndexing = isDescriptorIndexing;
+}
 
 void VulkanModel::createDescriptorSets(VulkanGraphicsPipeline2& pipeline) {
 	u32 numSubmeshes = m_meshes.size();
@@ -206,13 +207,10 @@ void VulkanModel::updateModelDesc(ModelDesc& md) {
 void VulkanModel::update(u32 imageIndex, const mat4& transformation) {
 	std::vector<mat4> transformations(m_meshes.size());
 
-	for (u32 submeshIndex = 0; submeshIndex < transformations.size(); submeshIndex++) {
-		mat4 meshTransform = m_meshes[submeshIndex].trans;
-		meshTransform = transpose(meshTransform);
-		transformations[submeshIndex] = transformation * meshTransform;
-	}
+	for (u32 submeshIndex = 0; submeshIndex < transformations.size(); submeshIndex++)
+		transformations[submeshIndex] = transformation * m_transformations[submeshIndex];
 
-	m_uniformBuffers[imageIndex].update(m_core->getDevice(), transformations.data(), sizeof(mat4));
+	m_uniformBuffers[imageIndex].update(m_core->getDevice(), transformations.data(), transformations.size() * sizeof(mat4));
 }
 
 const VulkanBufferAndMemory* VulkanModel::getVB() const { return &m_vb; }
@@ -331,9 +329,9 @@ void VulkanModel::createMetadataBuffer() {
 
   for (u32 i = 0; i < numSubmeshes; i++) {
     metaDatas[i].materialIndex = m_meshes[i].materialIndex;
-    metaDatas[i].indexOffset     = m_alignedMeshes[i].indexBufferOffset;
+    metaDatas[i].indexOffset   = m_alignedMeshes[i].indexBufferOffset;
     metaDatas[i].numIndices    = m_meshes[i].numIndices;
-    metaDatas[i].vertexOffset    = m_alignedMeshes[i].vertexBufferOffset;
+    metaDatas[i].vertexOffset  = m_alignedMeshes[i].vertexBufferOffset;
   }
 
   m_metaData = m_core->createSSBO(metaDatas.data(), metaDatas.size() * sizeof(MetaData));

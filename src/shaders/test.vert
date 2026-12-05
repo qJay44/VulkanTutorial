@@ -21,7 +21,7 @@ struct UniformData {
   mat4 normalMatrix;
 };
 
-const uint NUM_FLOATS_IN_VERTEX_DATA = 3 + 2 + 3 + 3 + 3 + 3;
+const uint NUM_FLOATS_IN_VERTEX_DATA = 3 + 2 + 3 + 3 + 3 + 4;
 const uint FLOAT_SIZE_IN_BYTES = 4;
 const uint INDEX_SIZE_IN_BYTES = 4;
 
@@ -32,19 +32,19 @@ struct MetaData {
   uint vertexOffset;
 };
 
-layout(std430, set = 0, binding = 0) readonly buffer VerticesBuffer {
+layout(std430, set = 1, binding = 0) readonly buffer VerticesBuffer {
   Vertex data[];
 } ssbo_vertices;
 
-layout(set = 0, binding = 1) readonly buffer IndicesBuffer {
+layout(set = 1, binding = 1) readonly buffer IndicesBuffer {
   uint data[];
 } ssbo_indices;
 
-layout(set = 0, binding = 3) readonly uniform MatricesBuffer {
+layout(set = 1, binding = 2) readonly uniform MatricesBuffer {
   UniformData data[512];
 } ubo_matrices;
 
-layout(std430, set = 0, binding = 5) readonly buffer MetaDatasBuffer {
+layout(std430, set = 1, binding = 4) readonly buffer MetaDatasBuffer {
   MetaData metas[];
 } ssbo_metas;
 

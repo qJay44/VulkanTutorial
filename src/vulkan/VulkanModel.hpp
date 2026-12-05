@@ -14,9 +14,9 @@ class VulkanCore;
 
 class VulkanModel : public CoreModel {
 public:
-	VulkanModel(bool isDescriptorIndexing);
+	VulkanModel() = default;
 
-	void init(VulkanCore* core);
+	void init(VulkanCore* core, bool isDescriptorIndexing);
 
 	void createDescriptorSets(VulkanGraphicsPipeline2& pipeline);
 	void createDescriptorSets(VulkanGraphicsPipeline3& pipeline);
@@ -41,6 +41,7 @@ public:
 
 private:
 	VulkanCore* m_core = NULL;
+  bool m_isDescriptorIndexing{};
 
 	VulkanBufferAndMemory m_vb;
 	VulkanBufferAndMemory m_ib;
@@ -50,7 +51,6 @@ private:
 	std::vector<std::vector<VkDescriptorSet>> m_descriptorSets;
   VkDescriptorSet m_textureDescriptorSet = VK_NULL_HANDLE;
 	size_t m_vertexSize = 0;	// sizeof(Vertex) OR sizeof(SkinnedVertex)
-  bool m_isDescriptorIndexing;
 	std::vector<VulkanTexture*> m_materialsVulkanTextures;
 	std::vector<mat4> m_transformations;
 

@@ -17,7 +17,7 @@ public:
 	void recordCommandBuffer(VkCommandBuffer cmdBuf);
 
 protected:
-  virtual VkDescriptorSetLayout createDescriptorSetLayout(VulkanCore& core);
+  virtual std::vector<VkDescriptorSetLayout> createDescriptorSetLayouts(VulkanCore& core);
   virtual VkCullModeFlags getCullMode() const;
 };
 
