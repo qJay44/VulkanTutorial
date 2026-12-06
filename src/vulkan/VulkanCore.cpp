@@ -517,22 +517,18 @@ void VulkanCore::createInstance(const std::string& appName) {
     "VK_LAYER_KHRONOS_validation",
   };
 
-  std::vector<const char*> extensions = {
-    VK_KHR_SURFACE_EXTENSION_NAME,
+  u32 glfwExtensionsCount = 0;
+  const char** glfwExtensions = glfwGetRequiredInstanceExtensions(&glfwExtensionsCount);
 
-    #ifdef _WIN32
-    "VK_KHR_win32_surface"
-    #endif // _WIN32
-    #ifdef __APPLE__
-    "VK_KHR_macos_surface"
-    #endif // __APPLE__
-    #ifdef __linux__
-    // "VK_KHR_xcb_surface",
-    "VK_KHR_wayland_surface",
-    #endif // __linux__
+  std::vector<const char*> extensions(glfwExtensions, glfwExtensions + glfwExtensionsCount);
+  extensions.push_back(VK_KHR_SURFACE_EXTENSION_NAME);
+  if (enableValidationLayers)
+    extensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
 
-    VK_EXT_DEBUG_UTILS_EXTENSION_NAME,
-  };
+  puts("Using extensions:");
+  for (const char* ext : extensions)
+    std::println("\t[{}]", ext);
+  puts("");
 
   VkApplicationInfo appInfo = {
     .sType = VK_STRUCTURE_TYPE_APPLICATION_INFO,

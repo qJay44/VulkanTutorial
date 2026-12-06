@@ -91,11 +91,11 @@ void setMaterialType(CoreMaterial& myMaterial, const aiMaterial* sceneMaterial) 
   switch (shadingModel) {
     case aiShadingMode_Unlit:
       myMaterial.m_materialTypes = MaterialType_Unlit;
-      assimpLogger->info("Shading model: Unlit");
+      assimpLogger->debug("Shading model: Unlit");
       break;
     case aiShadingMode_PBR_BRDF: {
       myMaterial.m_isPBR = true;
-      assimpLogger->info("Shading model: PBR BRDf");
+      assimpLogger->debug("Shading model: PBR BRDf");
 
       float factor = 0;
       if (sceneMaterial->Get(AI_MATKEY_METALLIC_FACTOR, factor) == AI_SUCCESS)
@@ -105,10 +105,10 @@ void setMaterialType(CoreMaterial& myMaterial, const aiMaterial* sceneMaterial) 
       break;
     }
     case aiShadingMode_Gouraud:
-      assimpLogger->info("Shading model: Gouraud");
+      assimpLogger->debug("Shading model: Gouraud");
       break;
     case aiShadingMode_Phong:
-      assimpLogger->info("Shading model: Phong");
+      assimpLogger->debug("Shading model: Phong");
       break;
     default:
       assimpLogger->error("Unexpected shading model [", shadingModel, ']');
@@ -512,12 +512,12 @@ void CoreModel::loadTextureEmbedded(const aiTexture* assimpTex, Texture* myTex, 
   if (assimpTex->mHeight)
     bufferSize = assimpTex->mWidth * assimpTex->mHeight * sizeof(aiTexel);
 
-  assimpLogger->info(std::format("Loading texture embedded, type: [{}], buffer size: [{}]", assimpTex->achFormatHint, bufferSize));
+  assimpLogger->debug(std::format("Loading texture embedded, type: [{}], buffer size: [{}]", assimpTex->achFormatHint, bufferSize));
   myTex->load(assimpTex->pcData, bufferSize, isSRGB);
 }
 
 void CoreModel::loadTextureFromFile(const fspath& path, Texture* myTex, bool isSRGB) {
-  assimpLogger->info(std::format("Loading texture from file [{}]", path.string()));
+  assimpLogger->debug(std::format("Loading texture from file [{}]", path.string()));
   myTex->load(path, isSRGB);
 }
 
