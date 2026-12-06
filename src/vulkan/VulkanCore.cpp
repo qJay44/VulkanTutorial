@@ -263,21 +263,21 @@ void VulkanCore::createTexture2D(const fspath& path, VulkanTexture* tex, VkForma
   };
 
   // Step 2: create the image object and populate it with pixels
-  createTextureImageFromData(tex, pixels, imageExtent, format, false);
+  u32 mipLevels = createTextureImageFromData(tex, pixels, imageExtent, format, false);
 
   // Step 3: release the image pixels
   stbi_image_free(pixels);
 
   // Step 4: create the image view
   VkImageAspectFlags aspectFlags = VK_IMAGE_ASPECT_COLOR_BIT;
-  tex->m_imageView = wrappers::createImageView(m_device, tex->m_image, format, aspectFlags, false);
+  tex->m_imageView = wrappers::createImageView(m_device, tex->m_image, format, aspectFlags, mipLevels, false);
 
   VkFilter magFilter = VK_FILTER_LINEAR;
   VkFilter minFilter = VK_FILTER_LINEAR;
   VkSamplerAddressMode addressMode = VK_SAMPLER_ADDRESS_MODE_REPEAT;
 
   // Step 5: create the texture sampler
-  tex->m_sampler = wrappers::createTextureSampler(m_device, magFilter, minFilter, addressMode);
+  tex->m_sampler = wrappers::createTextureSampler(m_device, magFilter, minFilter, addressMode, 1.f);
 
   dprint("Created texture from [{}]", path.string());
 }
@@ -290,31 +290,32 @@ void VulkanCore::createTexture2D(
 ) {
   VkMemoryPropertyFlagBits propertyFlags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
   VkExtent3D imageExtent{.width = size.width, .height = size.height, .depth = 1};
-  createImage(tex, imageExtent, format, usage, propertyFlags, false);
+  u32 mipLevels = 1;
+  createImage(tex, imageExtent, format, usage, propertyFlags, mipLevels, false);
 
   VkImageAspectFlags aspectFlags = VK_IMAGE_ASPECT_COLOR_BIT;
-  tex->m_imageView = wrappers::createImageView(m_device, tex->m_image, format, aspectFlags, false);
+  tex->m_imageView = wrappers::createImageView(m_device, tex->m_image, format, aspectFlags, mipLevels, false);
 
   VkFilter magFilter = VK_FILTER_LINEAR;
   VkFilter minFilter = VK_FILTER_LINEAR;
   VkSamplerAddressMode addressMode = VK_SAMPLER_ADDRESS_MODE_REPEAT;
 
-  tex->m_sampler = wrappers::createTextureSampler(m_device, magFilter, minFilter, addressMode);
+  tex->m_sampler = wrappers::createTextureSampler(m_device, magFilter, minFilter, addressMode, 1.f);
 
   dprint("Created [{}x{}] texture", size.width, size.height);
 }
 
 void VulkanCore::createTextureFromData(const void* pixels, VkFormat format, VkExtent3D imageExtent, VulkanTexture* tex, bool isCubemap) {
-  createTextureImageFromData(tex, pixels, imageExtent, format, isCubemap);
+  u32 mipLevels = createTextureImageFromData(tex, pixels, imageExtent, format, isCubemap);
 
   VkImageAspectFlags aspectFlags = VK_IMAGE_ASPECT_COLOR_BIT;
-  tex->m_imageView = wrappers::createImageView(m_device, tex->m_image, format, aspectFlags, isCubemap);
+  tex->m_imageView = wrappers::createImageView(m_device, tex->m_image, format, aspectFlags, mipLevels, isCubemap);
 
   VkFilter magFilter = VK_FILTER_LINEAR;
   VkFilter minFilter = VK_FILTER_LINEAR;
   VkSamplerAddressMode addressMode = VK_SAMPLER_ADDRESS_MODE_REPEAT;
 
-  tex->m_sampler = wrappers::createTextureSampler(m_device, magFilter, minFilter, addressMode);
+  tex->m_sampler = wrappers::createTextureSampler(m_device, magFilter, minFilter, addressMode, 1.f);
 
   dprint("Created texture from data");
 }
@@ -724,7 +725,7 @@ void VulkanCore::createSwapchain(VkExtent2D windowExtent) {
   CHECK_VK_RESULT(res, "vkGetSwapchainImagesKHR (2)");
 
   for (u32 i = 0; i < numSwapchainImaages; i++)
-    m_imageViews[i] = wrappers::createImageView(m_device, m_images[i], m_swapchainSurfaceFormat.format, VK_IMAGE_ASPECT_COLOR_BIT, false);
+    m_imageViews[i] = wrappers::createImageView(m_device, m_images[i], m_swapchainSurfaceFormat.format, VK_IMAGE_ASPECT_COLOR_BIT, 1, false);
 }
 
 void VulkanCore::createCommandBufferPool() {
@@ -755,11 +756,12 @@ void VulkanCore::createDepthResources() {
   VkMemoryPropertyFlagBits propertyFlags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
   VkImageLayout oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
   VkImageLayout newLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+  u32 mipLevels = 1;
 
   for (VulkanTexture& tex : m_depthImages) {
-    createImage(&tex, depthExtent, depthFormat, usage, propertyFlags, false);
-    transitionImageLayout(&tex, depthFormat, 1, oldLayout, newLayout);
-    tex.m_imageView = wrappers::createImageView(m_device, tex.m_image, depthFormat, VK_IMAGE_ASPECT_DEPTH_BIT, false);
+    createImage(&tex, depthExtent, depthFormat, usage, propertyFlags, mipLevels, false);
+    transitionImageLayout(&tex, depthFormat, 1, mipLevels, oldLayout, newLayout);
+    tex.m_imageView = wrappers::createImageView(m_device, tex.m_image, depthFormat, VK_IMAGE_ASPECT_DEPTH_BIT, mipLevels, false);
   }
 }
 
@@ -865,28 +867,117 @@ void VulkanCore::transitionImageLayout(
   VulkanTexture* tex,
   VkFormat format,
   u32 layerCount,
+  u32 mipLevels,
   VkImageLayout oldLayout,
   VkImageLayout newLayout
 ) {
   wrappers::beginCommandBuffer(m_copyCmdBuf, VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT);
-  wrappers::imageMemBarrier(m_copyCmdBuf, tex->m_image, format, layerCount, oldLayout, newLayout);
+  wrappers::imageMemBarrier(m_copyCmdBuf, tex->m_image, format, layerCount, mipLevels, 0, oldLayout, newLayout);
   wrappers::endCommandBuffer(m_copyCmdBuf);
   submitCopyCommand();
 }
 
-void VulkanCore::createTextureImageFromData(
+void VulkanCore::generateMipmaps(
+  VkImage image,
+  VkExtent3D extent,
+  VkFormat format,
+  u32 layerCount,
+  u32 mipLevels
+) {
+  wrappers::beginCommandBuffer(m_copyCmdBuf, VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT);
+
+  s32 srcMipWidth = extent.width;
+  s32 srcMipHeight = extent.height;
+  VkImageLayout oldLayout, newLayout;
+
+  for (u32 i = 1; i < mipLevels; i++) {
+    oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+    newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+    wrappers::imageMemBarrier(m_copyCmdBuf, image, format, layerCount, 1, i - 1, oldLayout, newLayout);
+
+    s32 dstMipWidth  = srcMipWidth  > 1 ? srcMipWidth  >> 1 : 1;
+    s32 dstMipHeight = srcMipHeight > 1 ? srcMipHeight >> 1 : 1;
+
+    VkImageBlit blit{
+      .srcSubresource = {
+        .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+        .mipLevel = i - 1,
+        .baseArrayLayer = 0,
+        .layerCount = 1,
+      },
+      .srcOffsets = {
+        {0, 0, 0},                     // Minimum offset (0, 0, 0)
+        {srcMipWidth, srcMipHeight, 1} // Maximum offset
+      },
+      .dstSubresource = {
+        .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+        .mipLevel = i,
+        .baseArrayLayer = 0,
+        .layerCount = 1,
+      },
+      .dstOffsets = {
+        {0, 0, 0},                     // Minimum offset (0, 0, 0)
+        {dstMipWidth, dstMipHeight, 1} // Maximum offset
+      },
+    };
+
+    vkCmdBlitImage(
+      m_copyCmdBuf,
+      image,
+      VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, // just use [oldLayout] ?
+      image,
+      VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, // just use [newLayout] ?
+      1,
+      &blit,
+      VK_FILTER_LINEAR
+    );
+
+    oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+    newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    wrappers::imageMemBarrier(m_copyCmdBuf, image, format, layerCount, 1, i - 1, oldLayout, newLayout);
+
+    srcMipWidth = dstMipWidth;
+    srcMipHeight = dstMipHeight;
+  }
+
+  oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+  newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+  wrappers::imageMemBarrier(m_copyCmdBuf, image, format, layerCount, 1, mipLevels - 1, oldLayout, newLayout);
+
+  wrappers::endCommandBuffer(m_copyCmdBuf);
+  submitCopyCommand();
+}
+
+u32 VulkanCore::calcNumMipLevels(VkFormat format, VkExtent3D extent) {
+  VkFormatProperties formatProps = m_physDevices.selected().getFormatProperties(format);
+  u32 mipLevels = 1;
+
+  if (formatProps.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT)
+    mipLevels = static_cast<u32>(std::floor(std::log2(std::max(extent.width, extent.height))) + 1);
+  else
+    warning("[VulkanCore::calcNumMipLevels] Format [{}] doesn't support linear filtering, so no mipmaps will be generated", (s32)format);
+
+  return mipLevels;
+}
+
+u32 VulkanCore::createTextureImageFromData(
   VulkanTexture* tex,
   const void* pixels,
   VkExtent3D extent,
   VkFormat format,
   bool isCubemap
 ) {
-  auto usage = (VkImageUsageFlagBits)(VK_IMAGE_USAGE_TRANSFER_DST_BIT |
+  auto usage = (VkImageUsageFlagBits)(VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
+                                      VK_IMAGE_USAGE_TRANSFER_DST_BIT |
                                       VK_IMAGE_USAGE_SAMPLED_BIT);
-  VkMemoryPropertyFlagBits propertyFlags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
 
-  createImage(tex, extent, format, usage, propertyFlags, isCubemap);
-  updateTextureImage(tex, extent, format, pixels, isCubemap);
+  VkMemoryPropertyFlagBits propertyFlags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
+  u32 mipLevels = calcNumMipLevels(format, extent);
+
+  createImage(tex, extent, format, usage, propertyFlags, mipLevels, isCubemap);
+  updateTextureImage(tex, extent, format, pixels, mipLevels, isCubemap);
+
+  return mipLevels;
 }
 
 void VulkanCore::createImage(
@@ -895,6 +986,7 @@ void VulkanCore::createImage(
   VkFormat format,
   VkImageUsageFlags usage,
   VkMemoryPropertyFlagBits propertyFlags,
+  u32 mipLevels,
   bool isCubemap
 ) {
   VkImageCreateInfo imgInfo{
@@ -904,7 +996,7 @@ void VulkanCore::createImage(
     .imageType = VK_IMAGE_TYPE_2D,
     .format = format,
     .extent = extent,
-    .mipLevels = 1,
+    .mipLevels = mipLevels,
     .arrayLayers = isCubemap ? 6u : 1u,
     .samples = VK_SAMPLE_COUNT_1_BIT,
     .tiling = VK_IMAGE_TILING_OPTIMAL,
@@ -946,6 +1038,7 @@ void VulkanCore::updateTextureImage(
   VkExtent3D extent,
   VkFormat format,
   const void* pixels,
+  u32 mipLevels,
   bool isCubemap
 ) {
   u32 bytesPerPixel = utils::GetBytesPerTexFormat(format);
@@ -959,9 +1052,19 @@ void VulkanCore::updateTextureImage(
   auto stagingTex = VulkanBufferAndMemory::createBuffer(m_device, m_physDevices.selected().m_memProps, imageSize, usage, properties);
   stagingTex.update(m_device, pixels, imageSize);
 
-  transitionImageLayout(tex, format, layerCount, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+  // 1. Transition the ENTIRE image (all layers, all mip levels) to TRANSFER_DST_OPTIMAL.
+  // This prepares Mip 0 to recieve the copy and higher mip to be written to during vkCmdBlitImage.
+  transitionImageLayout(tex, format, layerCount, mipLevels, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+
+  // 2. Copy the stagin buffer into Mip Level 0 ONLY.
+  // Inside [copyBufferToImage], ensure the VkBufferImageCopy subresource has mipLevel = 0.
   copyBufferToImage(stagingTex.m_buffer, tex->m_image, extent, layerSize, layerCount);
-  transitionImageLayout(tex, format, layerCount, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+
+  // 3. Generate mips. This will sequentially move mips to TRANSFER_SRC_OPTIMAL and finally to SHADER_READ_ONLY_OPTIMAL.
+  if (mipLevels > 1)
+    generateMipmaps(tex->m_image, extent, format, layerCount, mipLevels);
+  else
+    transitionImageLayout(tex, format, layerCount, mipLevels, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
 
   stagingTex.destroy(m_device);
 }

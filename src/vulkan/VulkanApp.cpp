@@ -293,6 +293,8 @@ void VulkanApp::recordCommandBuffers(u32 modelIdx, u32 lightingMode, bool withSe
       m_core.getImage(i),
       m_core.getSwapchainSurfaceFormat().format,
       1,
+      1,
+      0,
       VK_IMAGE_LAYOUT_UNDEFINED,
       VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL
     );
@@ -311,6 +313,8 @@ void VulkanApp::recordCommandBuffers(u32 modelIdx, u32 lightingMode, bool withSe
         m_core.getImage(i),
         m_core.getSwapchainSurfaceFormat().format,
         1,
+        1,
+        0,
         VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
         VK_IMAGE_LAYOUT_PRESENT_SRC_KHR
       );

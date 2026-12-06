@@ -23,6 +23,7 @@ struct PhysicalDevice {
   std::vector<VkExtensionProperties> m_extensions;
 
   bool isExtensionSupported(std::string_view ext) const;
+  VkFormatProperties getFormatProperties(VkFormat format) const;
 };
 
 class VulkanPhysicalDevices {

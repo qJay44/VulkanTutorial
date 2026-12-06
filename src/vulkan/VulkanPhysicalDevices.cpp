@@ -60,6 +60,12 @@ bool PhysicalDevice::isExtensionSupported(std::string_view ext) const {
   return ret;
 }
 
+VkFormatProperties PhysicalDevice::getFormatProperties(VkFormat format) const {
+  VkFormatProperties props;
+  vkGetPhysicalDeviceFormatProperties(m_physDevice, format, &props);
+  return props;
+}
+
 void VulkanPhysicalDevices::init(const VkInstance& instance, const VkSurfaceKHR& surface) {
   u32 numDevices = 0;
   VkResult res = vkEnumeratePhysicalDevices(instance, &numDevices, nullptr);

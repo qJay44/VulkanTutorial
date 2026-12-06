@@ -11,6 +11,8 @@ void imageMemBarrier(
   VkImage image,
   VkFormat format,
   u32 layerCount,
+  u32 mipLevels,
+  u32 baseMipLevel,
   VkImageLayout oldLayout,
   VkImageLayout newLayout
 );
@@ -20,10 +22,17 @@ VkImageView createImageView(
   VkImage image,
   VkFormat format,
   VkImageAspectFlags aspectFlags,
+  u32 mipLevels,
   bool isCubemap
 );
 
-VkSampler createTextureSampler(VkDevice device, VkFilter magFilter, VkFilter minFilter, VkSamplerAddressMode addressMode);
+VkSampler createTextureSampler(
+  VkDevice device,
+  VkFilter magFilter,
+  VkFilter minFilter,
+  VkSamplerAddressMode addressMode,
+  float maxAnisotropy
+);
 
 } // namespace lve::wrappers
 

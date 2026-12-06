@@ -33,81 +33,13 @@ VkSemaphore createSemaphore(VkDevice device) {
   return sem;
 }
 
-VkImageView createImageView(
-  VkDevice device,
-  VkImage image,
-  VkFormat format,
-  VkImageAspectFlags aspectFlags,
-  bool isCubemap
-) {
-  VkImageViewCreateInfo viewCreateInfo{
-    .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
-    .pNext = nullptr,
-    .flags = 0,
-    .image = image,
-    .viewType = isCubemap ? VK_IMAGE_VIEW_TYPE_CUBE : VK_IMAGE_VIEW_TYPE_2D,
-    .format = format,
-    .components = {
-      .r = VK_COMPONENT_SWIZZLE_IDENTITY,
-      .g = VK_COMPONENT_SWIZZLE_IDENTITY,
-      .b = VK_COMPONENT_SWIZZLE_IDENTITY,
-      .a = VK_COMPONENT_SWIZZLE_IDENTITY,
-    },
-    .subresourceRange = {
-      .aspectMask = aspectFlags,
-      .baseMipLevel = 0,
-      .levelCount = 1,
-      .baseArrayLayer = 0,
-      .layerCount = isCubemap ? 6u : 1u,
-    },
-  };
-
-  VkImageView imageView;
-  VkResult res = vkCreateImageView(device, &viewCreateInfo, nullptr, &imageView);
-  CHECK_VK_RESULT(res, "vkCreateImageView");
-
-  return imageView;
-}
-
-VkSampler createTextureSampler(
-  VkDevice device,
-  VkFilter magFilter,
-  VkFilter minFilter,
-  VkSamplerAddressMode addressMode
-) {
-  VkSamplerCreateInfo samplerInfo{
-    .sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
-    .pNext = nullptr,
-    .flags = 0,
-    .magFilter = magFilter,
-    .minFilter = minFilter,
-    .mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR,
-    .addressModeU = addressMode,
-    .addressModeV = addressMode,
-    .addressModeW = addressMode,
-    .mipLodBias = 0.f,
-    .anisotropyEnable = VK_FALSE,
-    .maxAnisotropy = 1,
-    .compareEnable = VK_FALSE,
-    .compareOp = VK_COMPARE_OP_ALWAYS,
-    .minLod = 0.f,
-    .maxLod = 0.f,
-    .borderColor = VK_BORDER_COLOR_INT_OPAQUE_BLACK,
-    .unnormalizedCoordinates = VK_FALSE,
-  };
-
-  VkSampler sampler;
-  VkResult res = vkCreateSampler(device, &samplerInfo, VK_NULL_HANDLE, &sampler);
-  CHECK_VK_RESULT(res, "vkCreateSampler");
-
-  return sampler;
-}
-
 void imageMemBarrier(
   VkCommandBuffer cmdBuf,
   VkImage image,
   VkFormat format,
   u32 layerCount,
+  u32 mipLevels,
+  u32 baseMipLevel,
   VkImageLayout oldLayout,
   VkImageLayout newLayout
 ) {
@@ -123,8 +55,8 @@ void imageMemBarrier(
     .image = image,
     .subresourceRange = {
       .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
-      .baseMipLevel = 0,
-      .levelCount = 1,
+      .baseMipLevel = baseMipLevel,
+      .levelCount = mipLevels,
       .baseArrayLayer = 0,
       .layerCount = layerCount,
     },
@@ -259,6 +191,78 @@ void imageMemBarrier(
 	}
 
   vkCmdPipelineBarrier(cmdBuf, srcStage, dstStage, 0, 0, nullptr, 0, nullptr, 1, &barrier);
+}
+
+VkImageView createImageView(
+  VkDevice device,
+  VkImage image,
+  VkFormat format,
+  VkImageAspectFlags aspectFlags,
+  u32 mipLevels,
+  bool isCubemap
+) {
+  VkImageViewCreateInfo viewCreateInfo{
+    .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
+    .pNext = nullptr,
+    .flags = 0,
+    .image = image,
+    .viewType = isCubemap ? VK_IMAGE_VIEW_TYPE_CUBE : VK_IMAGE_VIEW_TYPE_2D,
+    .format = format,
+    .components = {
+      .r = VK_COMPONENT_SWIZZLE_IDENTITY,
+      .g = VK_COMPONENT_SWIZZLE_IDENTITY,
+      .b = VK_COMPONENT_SWIZZLE_IDENTITY,
+      .a = VK_COMPONENT_SWIZZLE_IDENTITY,
+    },
+    .subresourceRange = {
+      .aspectMask = aspectFlags,
+      .baseMipLevel = 0,
+      .levelCount = mipLevels,
+      .baseArrayLayer = 0,
+      .layerCount = isCubemap ? 6u : 1u,
+    },
+  };
+
+  VkImageView imageView;
+  VkResult res = vkCreateImageView(device, &viewCreateInfo, nullptr, &imageView);
+  CHECK_VK_RESULT(res, "vkCreateImageView");
+
+  return imageView;
+}
+
+VkSampler createTextureSampler(
+  VkDevice device,
+  VkFilter magFilter,
+  VkFilter minFilter,
+  VkSamplerAddressMode addressMode,
+  float maxAnisotropy // For future use?
+) {
+  VkSamplerCreateInfo samplerInfo{
+    .sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
+    .pNext = nullptr,
+    .flags = 0,
+    .magFilter = magFilter,
+    .minFilter = minFilter,
+    .mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR,
+    .addressModeU = addressMode,
+    .addressModeV = addressMode,
+    .addressModeW = addressMode,
+    .mipLodBias = 0.f,
+    .anisotropyEnable = VK_FALSE,
+    .maxAnisotropy = maxAnisotropy,
+    .compareEnable = VK_FALSE,
+    .compareOp = VK_COMPARE_OP_ALWAYS,
+    .minLod = 0.f,
+    .maxLod = VK_LOD_CLAMP_NONE,
+    .borderColor = VK_BORDER_COLOR_INT_OPAQUE_BLACK,
+    .unnormalizedCoordinates = VK_FALSE,
+  };
+
+  VkSampler sampler;
+  VkResult res = vkCreateSampler(device, &samplerInfo, VK_NULL_HANDLE, &sampler);
+  CHECK_VK_RESULT(res, "vkCreateSampler");
+
+  return sampler;
 }
 
 } // namespace lve::wrappers

@@ -103,6 +103,8 @@ VkCommandBuffer ImGuiRenderer::prepareCommandBuffer(u32 imageIndex) {
     m_core->getImage(imageIndex),
     m_core->getSwapchainSurfaceFormat().format,
     1,
+    1,
+    0,
     VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
     VK_IMAGE_LAYOUT_PRESENT_SRC_KHR
   );

@@ -102,11 +102,22 @@ private:
     VulkanTexture* tex,
     VkFormat format,
     u32 layerCount,
+    u32 mipLevels,
     VkImageLayout oldLayout,
     VkImageLayout newLayout
   );
 
-  void createTextureImageFromData(
+  void generateMipmaps(
+    VkImage image,
+    VkExtent3D extent,
+    VkFormat format,
+    u32 layerCount,
+    u32 mipLevels
+  );
+
+  u32 calcNumMipLevels(VkFormat format, VkExtent3D extent);
+
+  u32 createTextureImageFromData(
     VulkanTexture* tex,
     const void* pixels,
     VkExtent3D extent,
@@ -120,6 +131,7 @@ private:
     VkFormat format,
     VkImageUsageFlags usage,
     VkMemoryPropertyFlagBits propertyFlags,
+    u32 mipLevels,
     bool isCubemap
   );
 
@@ -128,6 +140,7 @@ private:
     VkExtent3D extent,
     VkFormat format,
     const void* pixels,
+    u32 mipLevels,
     bool isCubemap
   );
 };
