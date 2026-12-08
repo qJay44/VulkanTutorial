@@ -19,10 +19,10 @@ void VulkanComputePipeline::recordCommandBuffer(VkDescriptorSet descSet, VkComma
   vkCmdDispatch(cmdBuf, groupCountX, groupCountY, groupCountZ);
 }
 
-void VulkanComputePipeline::allocateDescriptorSets(std::vector<VkDescriptorSet>& descriptorSets) {
+void VulkanComputePipeline::allocateDescriptorSets(u32 descCount, std::vector<VkDescriptorSet>& descriptorSets) {
   assert(descriptorSets.empty());
 
-  std::vector<VkDescriptorSetLayout> layouts(m_numImages, m_descriptorSetLayout);
+  std::vector<VkDescriptorSetLayout> layouts(descCount, m_descriptorSetLayout);
 
   VkDescriptorSetAllocateInfo allocInfo{
     .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
@@ -32,7 +32,7 @@ void VulkanComputePipeline::allocateDescriptorSets(std::vector<VkDescriptorSet>&
     .pSetLayouts = layouts.data(),
   };
 
-  descriptorSets.resize(m_numImages);
+  descriptorSets.resize(descCount);
 
   VkResult res = vkAllocateDescriptorSets(m_device, &allocInfo, descriptorSets.data());
   CHECK_VK_RESULT(res, "vkAllocateDescriptorSets");

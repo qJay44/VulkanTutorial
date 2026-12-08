@@ -67,6 +67,8 @@ void ImGuiRenderer::update() {
   for (size_t i = 0; i < 4; i++)
     ImGui::RadioButton(lightingModeNames[i], (int*)&m_app->m_lightingMode, i);
 
+  ImGui::Checkbox("Post-process", &m_app->m_enablePostprocess);
+
   if (ImGui::CollapsingHeader("Camera")) {
     auto& cam = m_app->m_camera;
 
@@ -91,14 +93,14 @@ VkCommandBuffer ImGuiRenderer::prepareCommandBuffer(u32 imageIndex) {
 
   wrappers::beginCommandBuffer(cmdBuf, VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT);
 
-  m_core->beginDynamicRendering(cmdBuf, imageIndex, nullptr, nullptr);
+  m_core->beginDynamicRenderingSwapchain(cmdBuf, imageIndex, nullptr, nullptr);
 
   ImDrawData* drawData = ImGui::GetDrawData();
   ImGui_ImplVulkan_RenderDrawData(drawData, cmdBuf);
 
   m_core->endDynamicRendering(cmdBuf);
 
-  wrappers::imageMemBarrier(
+  wrappers::imageMemBarrier2(
     cmdBuf,
     m_core->getImage(imageIndex),
     m_core->getSwapchainSurfaceFormat().format,

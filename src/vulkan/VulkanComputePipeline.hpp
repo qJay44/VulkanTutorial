@@ -12,7 +12,7 @@ public:
   void init(VulkanCore& core, VkDescriptorPool descPool, const fspath& path);
 
 	void recordCommandBuffer(VkDescriptorSet descSet, VkCommandBuffer cmdBuf, u32 groupCountX, u32 groupCountY, u32 groupCountZ);
-  void allocateDescriptorSets(std::vector<VkDescriptorSet>& descriptorSets);
+  void allocateDescriptorSets(u32 descCount, std::vector<VkDescriptorSet>& descriptorSets);
 
   void destroy();
 

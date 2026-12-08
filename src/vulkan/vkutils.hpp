@@ -1,10 +1,11 @@
 #pragma once
+#include <vulkan/vk_enum_string_helper.h>
 
 namespace lve::utils {
 
 #define CHECK_VK_RESULT(res, msg) \
   if (res != VK_SUCCESS) \
-    error("\n[CHECK_VK_RESULT] Error in [{}:{}]: \n[\n\n{}\n\n], code {}\n", __FILE__, __LINE__,  msg, (s32)res);
+    error("\n[CHECK_VK_RESULT] Error in [{}:{}]: \nCode: [{}]\n\nMessage: \"{}\"\n", __FILE__, __LINE__, string_VkResult(res), msg);
 
 VkExtent2D GetWindowExtent(GLFWwindow* window);
 

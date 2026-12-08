@@ -34,14 +34,30 @@ public:
   [[nodiscard]] const VkSurfaceFormatKHR& getSwapchainSurfaceFormat() const;
   [[nodiscard]] const VkImage& getImage(u32 index) const;
   [[nodiscard]] const VkImageView& getImageView(u32 index) const;
+  [[nodiscard]] const std::vector<VkImageView>& getImageViews() const;
   [[nodiscard]] const VkImageView& getDepthImageView(u32 index) const;
   [[nodiscard]] const VkPhysicalDeviceLimits& getPhysicalDeviceLimits() const;
   [[nodiscard]] VulkanQueue* getQueue();
   [[nodiscard]] u32 getQueueFamily() const;
   [[nodiscard]] VkExtent2D getFramebufferSize() const;
+  [[nodiscard]] VkExtent2D getSwapchainExtent() const;
   [[nodiscard]] VkFormat getDepthFormat() const;
 
-  void beginDynamicRendering(VkCommandBuffer cmdBuf, u32 imageIndex, VkClearValue* clearColor, VkClearValue* depthDepth);
+  void beginDynamicRenderingSwapchain(
+    VkCommandBuffer cmdBuf,
+    u32 imageIndex,
+    VkClearValue* clearColor,
+    VkClearValue* clearDepth
+  );
+
+  void beginDynamicRendering(
+    VkCommandBuffer cmdBuf,
+    VkImageView imageView,
+    VkImageView depthView,
+    VkClearValue* clearColor,
+    VkClearValue* clearDepth
+  );
+
   void endDynamicRendering(VkCommandBuffer cmdBuf);
 
   void freeCommandBuffers(u32 count, const VkCommandBuffer* cmdBufs);
@@ -80,7 +96,7 @@ private:
   void createDebugMessageCallback();
   void createSurface(GLFWwindow* window);
   void createLogicalDevice();
-  void createSwapchain(VkExtent2D windowExtent);
+  void createSwapchain(VkExtent2D windowExtent, bool disableSRGB);
   void createCommandBufferPool();
   void createQueue();
   void createDepthResources();

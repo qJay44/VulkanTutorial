@@ -84,7 +84,7 @@ VkSurfaceFormatKHR ChooseSurfaceFormatAndColorSpace(const std::vector<VkSurfaceF
   return surfaceFormats[0];
 }
 
-VkExtent2D ChooseSwapExtent(const VkSurfaceCapabilitiesKHR &capabilities, VkExtent2D windowExtent) {
+VkExtent2D ChooseSwapExtent(const VkSurfaceCapabilitiesKHR& capabilities, VkExtent2D windowExtent) {
   if (capabilities.currentExtent.width != std::numeric_limits<uint32_t>::max()) {
     return capabilities.currentExtent;
   } else {
@@ -128,7 +128,7 @@ void VulkanCore::init(const std::string& appName, GLFWwindow* window) {
   m_queueFamily = m_physDevices.selectDevice(VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT, true);
 
   createLogicalDevice();
-  createSwapchain(utils::GetWindowExtent(window));
+  createSwapchain(utils::GetWindowExtent(window), true); // WARNING: Temporary workaround
   createCommandBufferPool();
   createQueue();
 
@@ -245,6 +245,8 @@ void VulkanCore::createUniformBuffers(std::vector<VulkanBufferAndMemory>& ubos, 
 }
 
 void VulkanCore::createTexture2D(const fspath& path, VulkanTexture* tex, VkFormat format) {
+  assert(tex);
+
   int imageWidth = 0;
   int imageHeight = 0;
   int imageChannels = 0;
@@ -288,19 +290,28 @@ void VulkanCore::createTexture2D(
   VkImageUsageFlags usage,
   VkFormat format
 ) {
+  assert(tex);
+
   VkMemoryPropertyFlagBits propertyFlags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
   VkExtent3D imageExtent{.width = size.width, .height = size.height, .depth = 1};
   u32 mipLevels = 1;
   createImage(tex, imageExtent, format, usage, propertyFlags, mipLevels, false);
 
-  VkImageAspectFlags aspectFlags = VK_IMAGE_ASPECT_COLOR_BIT;
+  VkImageAspectFlags aspectFlags = usage & VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
   tex->m_imageView = wrappers::createImageView(m_device, tex->m_image, format, aspectFlags, mipLevels, false);
 
   VkFilter magFilter = VK_FILTER_LINEAR;
   VkFilter minFilter = VK_FILTER_LINEAR;
   VkSamplerAddressMode addressMode = VK_SAMPLER_ADDRESS_MODE_REPEAT;
 
-  tex->m_sampler = wrappers::createTextureSampler(m_device, magFilter, minFilter, addressMode, 1.f);
+  if (usage & VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT) {
+    VkImageLayout oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    VkImageLayout newLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+    transitionImageLayout(tex, format, 1, mipLevels, oldLayout, newLayout);
+    tex->m_layout = newLayout;
+  } else {
+    tex->m_sampler = wrappers::createTextureSampler(m_device, magFilter, minFilter, addressMode, 1.f);
+  }
 
   dprint("Created [{}x{}] texture", size.width, size.height);
 }
@@ -393,6 +404,10 @@ const VkImageView& VulkanCore::getImageView(u32 index) const {
   return m_imageViews[index];
 }
 
+const std::vector<VkImageView>& VulkanCore::getImageViews() const {
+  return m_imageViews;
+}
+
 const VkImageView &VulkanCore::getDepthImageView(u32 index) const {
   if (index >= m_depthImages.size())
     error("[VulkanCore::getDepthImageView] Invalid view image index: [{}], available view images: [{}]", index, m_depthImages.size());
@@ -413,15 +428,30 @@ VkExtent2D VulkanCore::getFramebufferSize() const {
   return utils::GetWindowExtent(m_window);
 }
 
+VkExtent2D VulkanCore::getSwapchainExtent() const {
+  return ChooseSwapExtent(m_physDevices.selected().m_surfaceCaps, utils::GetWindowExtent(m_window));
+}
+
 VkFormat VulkanCore::getDepthFormat() const {
   return m_physDevices.selected().m_depthFormat;
 }
 
-void VulkanCore::beginDynamicRendering(VkCommandBuffer cmdBuf, u32 imageIndex, VkClearValue* clearColor, VkClearValue* clearDepth) {
+void VulkanCore::beginDynamicRenderingSwapchain(
+  VkCommandBuffer cmdBuf,
+  u32 imageIndex,
+  VkClearValue* clearColor,
+  VkClearValue* clearDepth
+) {
+  VkImageView colorView = m_imageViews[imageIndex];
+  VkImageView depthView = m_depthImages[imageIndex].m_imageView;
+  beginDynamicRendering(cmdBuf, colorView, depthView, clearColor, clearDepth);
+}
+
+void VulkanCore::beginDynamicRendering(VkCommandBuffer cmdBuf, VkImageView imageView, VkImageView depthView, VkClearValue* clearColor, VkClearValue* clearDepth) {
   VkRenderingAttachmentInfoKHR colorAttachment{
     .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO_KHR,
     .pNext = nullptr,
-    .imageView = getImageView(imageIndex),
+    .imageView = imageView,
     .imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
     .resolveMode = VK_RESOLVE_MODE_NONE,
     .resolveImageView = VK_NULL_HANDLE,
@@ -434,7 +464,7 @@ void VulkanCore::beginDynamicRendering(VkCommandBuffer cmdBuf, u32 imageIndex, V
   VkRenderingAttachmentInfoKHR depthAttachment{
     .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO_KHR,
     .pNext = nullptr,
-    .imageView = getDepthImageView(imageIndex),
+    .imageView = depthView,
     .imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
     .resolveMode = VK_RESOLVE_MODE_NONE,
     .resolveImageView = VK_NULL_HANDLE,
@@ -522,7 +552,7 @@ void VulkanCore::createInstance(const std::string& appName) {
 
   std::vector<const char*> extensions(glfwExtensions, glfwExtensions + glfwExtensionsCount);
   extensions.push_back(VK_KHR_SURFACE_EXTENSION_NAME);
-  if (enableValidationLayers)
+  if constexpr (enableValidationLayers)
     extensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
 
   puts("Using extensions:");
@@ -614,15 +644,54 @@ void VulkanCore::createLogicalDevice() {
   };
 
   bool deviceSupportsDynamicRendering = m_physDevices.selected().isExtensionSupported(VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME);
-  bool instance_is_1_3_or_more = m_instanceVersion.major > 1 || m_instanceVersion.minor >= 3;
+  bool instance_is_1_3_or_more = (m_instanceVersion.major >= 1 && m_instanceVersion.minor >= 3) || m_instanceVersion.major > 1;
+
+  VkPhysicalDeviceVulkan12Features features12{};
+  features12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
+
+  VkPhysicalDeviceVulkan13Features features13{};
+  features13.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES;
+
+  VkPhysicalDeviceDynamicRenderingFeaturesKHR dynamicRenderingFeaturesKHR{};
+  dynamicRenderingFeaturesKHR.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_FEATURES_KHR;
+
+  VkPhysicalDeviceSynchronization2FeaturesKHR sync2FeaturesKHR{};
+  sync2FeaturesKHR.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SYNCHRONIZATION_2_FEATURES_KHR;
 
   if (instance_is_1_3_or_more && deviceSupportsDynamicRendering) {
     dprint("The Vulkan instance and device support dynamic rendering as a core feature");
-  } else if (m_instanceVersion.minor == 2) {
-    if (deviceSupportsDynamicRendering)
-      deviceExtensions.push_back(VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME);
-    else
-      error("The system doesn't support dynamic rendering");
+
+    features13.synchronization2 = VK_TRUE;
+    features13.dynamicRendering = VK_TRUE;
+    features13.pNext = nullptr;
+
+    features12.pNext = &features13;
+    features12.runtimeDescriptorArray = VK_TRUE;
+    features12.descriptorIndexing = VK_TRUE;
+    features12.shaderSampledImageArrayNonUniformIndexing = VK_TRUE;
+    features12.bufferDeviceAddress = VK_TRUE;
+    features12.descriptorBindingPartiallyBound = VK_TRUE;
+    features12.descriptorBindingSampledImageUpdateAfterBind = VK_TRUE;
+    features12.descriptorBindingVariableDescriptorCount = VK_TRUE;
+  } else if (m_instanceVersion.minor == 2 && deviceSupportsDynamicRendering) {
+    dprint("The Vulkan instance and device support dynamic rendering as an extension feature");
+
+    deviceExtensions.push_back(VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME);
+    deviceExtensions.push_back(VK_KHR_SYNCHRONIZATION_2_EXTENSION_NAME);
+
+    dynamicRenderingFeaturesKHR.dynamicRendering = VK_TRUE;
+
+    sync2FeaturesKHR.synchronization2 = VK_TRUE;
+    sync2FeaturesKHR.pNext = &dynamicRenderingFeaturesKHR;
+
+    features12.pNext = &sync2FeaturesKHR;
+    features12.runtimeDescriptorArray = VK_TRUE;
+    features12.descriptorIndexing = VK_TRUE;
+    features12.shaderSampledImageArrayNonUniformIndexing = VK_TRUE;
+    features12.bufferDeviceAddress = VK_TRUE;
+    features12.descriptorBindingPartiallyBound = VK_TRUE;
+    features12.descriptorBindingSampledImageUpdateAfterBind = VK_TRUE;
+    features12.descriptorBindingVariableDescriptorCount = VK_TRUE;
   } else {
     error("The system doesn't support dynamic rendering");
   }
@@ -633,27 +702,11 @@ void VulkanCore::createLogicalDevice() {
   if (physDevice.m_features.tessellationShader == VK_FALSE)
     error("[VulkanCore::createLogicalDevice] The Tessellation Shader is not supported");
 
-  VkPhysicalDeviceDynamicRenderingFeaturesKHR dynamicRenderingFeature{
-    .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_FEATURES_KHR,
-    .pNext = nullptr,
-    .dynamicRendering = VK_TRUE,
-  };
-
-  VkPhysicalDeviceVulkan12Features features12{};
-  features12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
-  features12.pNext = &dynamicRenderingFeature;
-  features12.runtimeDescriptorArray = VK_TRUE;
-  features12.descriptorIndexing = VK_TRUE;
-  features12.shaderSampledImageArrayNonUniformIndexing = VK_TRUE;
-  features12.bufferDeviceAddress = VK_TRUE;
-  features12.descriptorBindingPartiallyBound = VK_TRUE;
-  features12.descriptorBindingSampledImageUpdateAfterBind = VK_TRUE;
-  features12.descriptorBindingVariableDescriptorCount = VK_TRUE;
-
   VkPhysicalDeviceFeatures deviceFeatures{};
   deviceFeatures.geometryShader = VK_TRUE;
   deviceFeatures.tessellationShader = VK_TRUE;
   deviceFeatures.multiDrawIndirect = VK_TRUE;
+  // deviceFeatures.samplerAnisotropy = VK_TRUE;
 
   VkDeviceCreateInfo deviceCreateInfo{
     .sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
@@ -673,7 +726,7 @@ void VulkanCore::createLogicalDevice() {
   dprint("Created logical device");
 }
 
-void VulkanCore::createSwapchain(VkExtent2D windowExtent) {
+void VulkanCore::createSwapchain(VkExtent2D windowExtent, bool disableSRGB) {
   const auto& physDevice = m_physDevices.selected();
   const auto& surfaceCaps = physDevice.m_surfaceCaps;
   const auto& presentModes = physDevice.m_presentModes;
@@ -681,7 +734,22 @@ void VulkanCore::createSwapchain(VkExtent2D windowExtent) {
   u32 numImages = ChooseNumImages(surfaceCaps);
   VkPresentModeKHR presentMode = ChoosePresentMode(presentModes);
   VkExtent2D swapchainExtent = ChooseSwapExtent(surfaceCaps, windowExtent);
-  m_swapchainSurfaceFormat = ChooseSurfaceFormatAndColorSpace(physDevice.m_surfaceFormats);
+
+  // NOTE: OGLDEV note:
+  // Temporary workaround to allow a compute shader to render directly into the swapchain image.
+  // This is not a good idea in general, but it works for this tutorial.
+  if (disableSRGB) {
+    m_swapchainSurfaceFormat.format = VK_FORMAT_R8G8B8A8_UNORM; // Supposed to be BGRA
+    m_swapchainSurfaceFormat.colorSpace = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
+  } else {
+    m_swapchainSurfaceFormat = ChooseSurfaceFormatAndColorSpace(physDevice.m_surfaceFormats);
+  }
+
+  VkImageUsageFlags imageUsage =
+    VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
+    VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
+    VK_IMAGE_USAGE_TRANSFER_DST_BIT |
+    VK_IMAGE_USAGE_STORAGE_BIT;
 
   VkSwapchainCreateInfoKHR swapchainCreateInfo{
     .sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR,
@@ -693,7 +761,7 @@ void VulkanCore::createSwapchain(VkExtent2D windowExtent) {
     .imageColorSpace = m_swapchainSurfaceFormat.colorSpace,
     .imageExtent = swapchainExtent,
     .imageArrayLayers = 1,
-    .imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+    .imageUsage = imageUsage,
     .imageSharingMode = VK_SHARING_MODE_EXCLUSIVE,
     .queueFamilyIndexCount = 1,
     .pQueueFamilyIndices = &m_queueFamily,
@@ -799,6 +867,9 @@ void VulkanCore::destroySurface() {
 }
 
 void VulkanCore::destroyDebugMessageCallback() {
+  if constexpr (!enableValidationLayers)
+    return;
+
   auto func = (PFN_vkDestroyDebugUtilsMessengerEXT)vkGetInstanceProcAddr(m_instance, "vkDestroyDebugUtilsMessengerEXT");
   if (!func)
     error("[VulkanCore::destroyDebugMessageCallback] Can't find address of the function");

@@ -81,12 +81,13 @@ VulkanApp::VulkanApp(const char* appName) {
   createModelsConfigs();
   createDescriptorPool();
   createBigTextureArray();
-  createPipeline();
+  createOfflineImages();
+  createPipelines();
   createModelsContexts();
   createSkybox("res/tex/skyboxes/ect/cedar_bridge_sunset_1_4k.hdr");
 
-  allocateCommandBuffers();
-  recordCommandBuffersGeneral();
+  allocateDrawCommandBuffers();
+  recordCommandBuffers();
 
   m_camera.pos.z = -2.f;
   m_camera.yaw = glm::radians(90.f);
@@ -97,11 +98,18 @@ VulkanApp::VulkanApp(const char* appName) {
 VulkanApp::~VulkanApp() {
   // vkDeviceWaitIdle(m_device);
 
-  freeCommandBuffers();
+  freeComputePostProcessCommandBuffers();
+  freeFallbackCommandBuffers();
+  freeTransitionCommandBuffers();
+  freeComputeTransitionCommandBuffers();
+  freeDrawCommandBuffers();
+
+  dprint("Freed command buffers");
 
   destroySkybox();
   destroyModelContexts();
-  destroyPipeline();
+  destroyPipelines();
+  destroyOfflineImages();
   destroyBigTextureArray();
   destroyDescriptorPool();
   destroyShaders();
@@ -139,24 +147,42 @@ void VulkanApp::render() {
     m_camera.update();
 
     u32 imageIndex = m_pQueue->acquireNextImage();
-    std::vector<VkCommandBuffer> cmdBufs;
-    cmdBufs.reserve(m_modelContexts.size() + m_showGui);
 
     for (size_t i = 0; i < m_modelContexts.size(); i++)
       updateUniformBuffers(imageIndex, i);
 
-    if (m_showGui) {
-      for (size_t i = 0; i < m_modelContexts.size(); i++)
-        cmdBufs.push_back(m_cmdBufs[i][m_lightingMode].withGui[imageIndex]);
+    std::vector<VkCommandBuffer> submissionCmdBufs;
+    submissionCmdBufs.reserve(m_modelContexts.size() + 1); // +1 is either post-process or fallback blit
 
-      m_gui.update();
-      cmdBufs.push_back(m_gui.prepareCommandBuffer(imageIndex));
+    // 1. Geomtry pass
+    for (size_t i = 0; i < m_modelContexts.size(); i++)
+      submissionCmdBufs.push_back(m_cmdBufs[i][m_lightingMode].baseMeshDraw[imageIndex]);
+
+    // 2. Resolve post-processing and presentation chains
+    if (m_enablePostprocess) {
+      submissionCmdBufs.push_back(m_computePostProcessCmdBufs[imageIndex]);
+
+      if (m_showGui) {
+        m_gui.update();
+        // Since compute left the swapchain in GENERAL, tell ImGui to transition from GENERAL to COLOR_ATTACHMENT_OPTIMAL
+        submissionCmdBufs.push_back(m_gui.prepareCommandBuffer(imageIndex));
+      } else {
+        // Submit your specialized compute presentation barrier
+        // This links COMPUTE_SHADER_BIT directly to the presentation engine
+        submissionCmdBufs.push_back(m_computeTransitionCmdBufs[imageIndex]);
+      }
     } else {
-      for (size_t i = 0; i < m_modelContexts.size(); i++)
-        cmdBufs.push_back(m_cmdBufs[i][m_lightingMode].withoutGui[imageIndex]);
+      submissionCmdBufs.push_back(m_fallbackCopyCmdBufs[imageIndex]);
+
+      if (m_showGui) {
+        m_gui.update();
+        submissionCmdBufs.push_back(m_gui.prepareCommandBuffer(imageIndex));
+      } else {
+        submissionCmdBufs.push_back(m_transitionCmdBufs[imageIndex]);
+      }
     }
 
-    m_pQueue->submitAsync(cmdBufs.data(), cmdBufs.size(), imageIndex);
+    m_pQueue->submitAsync(submissionCmdBufs.data(), submissionCmdBufs.size(), imageIndex);
     m_pQueue->present(imageIndex);
   }
 }
@@ -177,7 +203,7 @@ void VulkanApp::createModelsConfigs() {
     {"res/models/dragon/scene.gltf", vec3(0.f), 0.01f},
     {"res/models/Sponza/glTF/Sponza.gltf", vec3(0.f, 0.f, 0.f), 5.f},
     // {"res/models/Duck/glTF/Duck.gltf", vec3(0.f), 1.f},
-    {"res/models/BoomBoxWithAxes/glTF/BoomBoxWithAxes.gltf", vec3(2.f, 0.f, 0.f), 50.f},
+    // {"res/models/BoomBoxWithAxes/glTF/BoomBoxWithAxes.gltf", vec3(2.f, 0.f, 0.f), 50.f},
   };
 }
 
@@ -194,6 +220,9 @@ void VulkanApp::createModelsContexts() {
     createDescriptorSets(i, modelsDescs[i]);
   }
 
+  m_postprocessPipeline.allocateDescriptorSets(m_numImages, m_postprocesseDescSets);
+  m_postprocessPipeline.updateDescriptorSets(m_postprocesseDescSets, m_core.getImageViews(), m_offlineImages);
+
   updateBaseTextureIndices(modelsDescs);
   m_bigTextureArray.createTextureArray(modelsDescs);
 }
@@ -205,7 +234,7 @@ void VulkanApp::createDescriptorPool() {
   u32 textureCount       = commonCount * MAX_TEXTURES;
   u32 uniformBufferCount = commonCount * 2; // UBO: matrices, light
   u32 storageBufferCount = commonCount * 3; // SSBO: vertices, indices, metadatas
-  u32 storageImageCount  = commonCount * 0;
+  u32 storageImageCount  = m_numImages * 2; // output and input images for the CS
 
   m_descriptorPool = m_core.createDescriptorPool(textureCount, uniformBufferCount, storageBufferCount, storageImageCount, maxSets);
 }
@@ -214,7 +243,26 @@ void VulkanApp::createBigTextureArray() {
   m_bigTextureArray.init(m_core.getDevice(), m_descriptorPool, MAX_TEXTURES, BIT_TEXTURE_ARRAY_BINDING);
 }
 
-void VulkanApp::createPipeline() {
+void VulkanApp::createOfflineImages() {
+  m_offlineImages.resize(m_numImages);
+  VkExtent2D swapchainExtent = m_core.getSwapchainExtent();
+
+  for (u32 i = 0; i < m_offlineImages.size(); i++) {
+    VkImageUsageFlags usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
+                              VK_IMAGE_USAGE_SAMPLED_BIT |
+                              VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
+                              VK_IMAGE_USAGE_STORAGE_BIT;
+
+    m_offlineImages[i].m_color = new VulkanTexture(&m_core);
+    m_offlineImages[i].m_depth = new VulkanTexture(&m_core);
+
+    m_core.createTexture2D(m_offlineImages[i].m_color, swapchainExtent, usage, m_core.getSwapchainSurfaceFormat().format);
+    usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
+    m_core.createTexture2D(m_offlineImages[i].m_depth, swapchainExtent, usage, m_core.getDepthFormat());
+  }
+}
+
+void VulkanApp::createPipelines() {
   for (u32 i = 0; i < LightingProgram::LightingMode_NumLightingMode; i++) {
     m_pipelines[i].init(
       m_core,
@@ -226,6 +274,8 @@ void VulkanApp::createPipeline() {
       (LightingProgram::LightingMode)i
     );
   }
+
+  m_postprocessPipeline.init(m_core, m_descriptorPool, "src/shaders/compute/postprocess.comp");
 }
 
 void VulkanApp::createSkybox(const fspath &path) {
@@ -256,31 +306,58 @@ void VulkanApp::updateBaseTextureIndices(std::vector<ModelDesc>& modelDescs) {
   }
 }
 
-void VulkanApp::allocateCommandBuffers() {
+void VulkanApp::allocateDrawCommandBuffers() {
   m_cmdBufs.resize(m_modelContexts.size());
 
   for (u32 i = 0; i < m_modelContexts.size(); i++) {
-    for (auto& cmdBuf : m_cmdBufs[i]) {
-      cmdBuf.withGui.resize(m_numImages);
-      m_core.allocateCommandBuffers(m_numImages, cmdBuf.withGui.data());
+    m_cmdBufs[i].resize(LightingProgram::LightingMode_NumLightingMode);
 
-      cmdBuf.withoutGui.resize(m_numImages);
-      m_core.allocateCommandBuffers(m_numImages, cmdBuf.withoutGui.data());
+    for (auto& lightingCmdBuf : m_cmdBufs[i]) {
+      lightingCmdBuf.baseMeshDraw.resize(m_numImages);
+      m_core.allocateCommandBuffers(m_numImages, lightingCmdBuf.baseMeshDraw.data());
     }
   }
 }
 
-void VulkanApp::recordCommandBuffersGeneral() {
-  for (u32 modelIdx = 0; modelIdx < m_modelContexts.size(); modelIdx++) {
-    for (u32 lightMode = 0; lightMode < LightingProgram::LightingMode_NumLightingMode; lightMode++) {
-      recordCommandBuffers(modelIdx, lightMode, false, m_cmdBufs[modelIdx][lightMode].withGui);
-      recordCommandBuffers(modelIdx, lightMode, true, m_cmdBufs[modelIdx][lightMode].withoutGui);
-    }
-  }
+void VulkanApp::recordCommandBuffers() {
+  // 1. Bake the baseline mesh draw calls (No conditional post-process paths inside here anymore)
+  for (u32 modelIdx = 0; modelIdx < m_modelContexts.size(); modelIdx++)
+    for (u32 lightMode = 0; lightMode < LightingProgram::LightingMode_NumLightingMode; lightMode++)
+      recordCommandBuffersInternal(modelIdx, lightMode, m_cmdBufs[modelIdx][lightMode].baseMeshDraw);
+
+  // 2. Bake your standalone post-process pipeline dispatches
+  initComputePostProcessCommandBuffers();
+
+  // 3. Bake your standalone fallback image-copy transfers
+  initFallbackCommandBuffers();
+
+  // 4. Bake your standalone layout transition handoffs
+  initTransitionCommandBuffers();
+  initComputeTransitionCommandBuffers();
 }
 
-void VulkanApp::recordCommandBuffers(u32 modelIdx, u32 lightingMode, bool withSecondBarrier, std::vector<VkCommandBuffer>& cmdBufs) {
-  bool firstCommandBuffer = modelIdx == 0;
+void VulkanApp::recordCommandBuffersInternal(u32 modelIdx, u32 lightingMode, std::vector<VkCommandBuffer>& cmdBufs) {
+  bool isFirstModel = modelIdx == 0;
+
+  VkFormat swapchainFormat = m_core.getSwapchainSurfaceFormat().format;
+  VkFormat depthFormat = m_core.getDepthFormat();
+  VkExtent2D swapchainExtent = m_core.getSwapchainExtent();
+  VkImageLayout srcColorLayout = isFirstModel ? VK_IMAGE_LAYOUT_UNDEFINED : VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+  VkImageLayout srcDepthLayout = isFirstModel ? VK_IMAGE_LAYOUT_UNDEFINED : VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+
+  VkViewport viewport{
+    .x = 0.f,
+    .y = static_cast<float>(swapchainExtent.height),
+    .width = static_cast<float>(swapchainExtent.width),
+    .height = -static_cast<float>(swapchainExtent.height),
+    .minDepth = 0.f,
+    .maxDepth = 1.f,
+  };
+
+  VkRect2D scissor{
+    .offset = {0, 0},
+    .extent = swapchainExtent,
+  };
 
   for (size_t i = 0; i < cmdBufs.size(); i++) {
     auto& cmdBuf = cmdBufs[i];
@@ -288,18 +365,33 @@ void VulkanApp::recordCommandBuffers(u32 modelIdx, u32 lightingMode, bool withSe
 
     wrappers::beginCommandBuffer(cmdBuf, VK_COMMAND_BUFFER_USAGE_SIMULTANEOUS_USE_BIT);
 
-    wrappers::imageMemBarrier(
+    wrappers::imageMemBarrier2(
       cmdBuf,
-      m_core.getImage(i),
-      m_core.getSwapchainSurfaceFormat().format,
+      m_offlineImages[i].m_color->m_image,
+      swapchainFormat,
       1,
       1,
       0,
-      VK_IMAGE_LAYOUT_UNDEFINED,
+      srcColorLayout,
       VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL
     );
 
-    beginRendering(cmdBuf, i, firstCommandBuffer);
+    wrappers::imageMemBarrier2(
+      cmdBuf,
+      m_offlineImages[i].m_depth->m_image,
+      depthFormat,
+      1,
+      1,
+      0,
+      srcDepthLayout,
+      VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL
+    );
+
+    // std::println("BeginRendering: cmdBuf={}, colorAttachmentImage={}\n", (void*)cmdBuf, (void*)m_offlineImages[i].m_color->m_image);
+    beginRendering(cmdBuf, m_offlineImages[i].m_color->m_imageView, m_offlineImages[i].m_depth->m_imageView, isFirstModel);
+
+    vkCmdSetViewport(cmdBuf, 0, 1, &viewport);
+    vkCmdSetScissor(cmdBuf, 0, 1, &scissor);
 
     m_pipelines[lightingMode].bind(i, cmdBuf, modelContext.m_descSets[i], modelContext.m_baseTextureIndex);
     modelContext.m_model.recordCommandBufferIndirect(cmdBuf);
@@ -307,34 +399,200 @@ void VulkanApp::recordCommandBuffers(u32 modelIdx, u32 lightingMode, bool withSe
 
     endRendering(cmdBuf);
 
-    if (withSecondBarrier) {
-      wrappers::imageMemBarrier(
-        cmdBuf,
-        m_core.getImage(i),
-        m_core.getSwapchainSurfaceFormat().format,
-        1,
-        1,
-        0,
-        VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-        VK_IMAGE_LAYOUT_PRESENT_SRC_KHR
-      );
-    }
-
     wrappers::endCommandBuffer(cmdBuf);
   }
 
-  dprint("Recorded command buffers, with second barrier: [{}]", withSecondBarrier ? "Yes" : "No");
+  dprint("Recorded command buffers, modelIdx: [{}], lightingMode: [{}]", modelIdx, lightingMode);
 }
 
-void VulkanApp::freeCommandBuffers() {
-  for (u32 i = 0; i < m_modelContexts.size(); i++) {
-    for (auto& cmdBuf : m_cmdBufs[i]) {
-      m_core.freeCommandBuffers(static_cast<u32>(cmdBuf.withGui.size()), cmdBuf.withGui.data());
-      m_core.freeCommandBuffers(static_cast<u32>(cmdBuf.withoutGui.size()), cmdBuf.withoutGui.data());
-    }
-  }
+void VulkanApp::initComputePostProcessCommandBuffers() {
+  m_computePostProcessCmdBufs.resize(m_numImages);
+  m_core.allocateCommandBuffers(m_numImages, m_computePostProcessCmdBufs.data());
 
-  dprint("Freed command buffers");
+  for (u32 i = 0; i < m_numImages; i++) {
+    VkCommandBuffer cmdBuf = m_computePostProcessCmdBufs[i];
+    VkImage swapchainImage = m_core.getImage(i);
+    VkImage offlineImage = m_offlineImages[i].m_color->m_image;
+    VkFormat format = m_core.getSwapchainSurfaceFormat().format;
+
+    wrappers::beginCommandBuffer(cmdBuf, VK_COMMAND_BUFFER_USAGE_SIMULTANEOUS_USE_BIT);
+
+    wrappers::imageMemBarrier2(
+      cmdBuf,
+      offlineImage,
+      format,
+      1,
+      1,
+      0,
+      VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+      VK_IMAGE_LAYOUT_GENERAL
+    );
+
+    // Transition swapchain to GENERAL for compute writes
+    wrappers::imageMemBarrier2(
+      cmdBuf,
+      swapchainImage,
+      format,
+      1,
+      1,
+      0,
+      VK_IMAGE_LAYOUT_UNDEFINED,
+      VK_IMAGE_LAYOUT_GENERAL
+    );
+
+    VkExtent2D swapchainExtent = m_core.getSwapchainExtent();
+    u32 groupCountX = (swapchainExtent.width + 15) / 16;
+    u32 groupCountY = (swapchainExtent.height + 15) / 16;
+
+    m_postprocessPipeline.recordCommandBuffer(m_postprocesseDescSets[i], cmdBuf, groupCountX, groupCountY, 1);
+
+    // Transition swapchain back to color attachment for ImGui
+    wrappers::imageMemBarrier2(
+      cmdBuf,
+      swapchainImage,
+      format,
+      1,
+      1,
+      0,
+      VK_IMAGE_LAYOUT_GENERAL,
+      VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL
+    );
+
+    wrappers::endCommandBuffer(cmdBuf, "Failed to record compute post-process command buffer");
+  }
+}
+
+void VulkanApp::initFallbackCommandBuffers() {
+  m_fallbackCopyCmdBufs.resize(m_numImages);
+  m_core.allocateCommandBuffers(m_numImages, m_fallbackCopyCmdBufs.data());
+
+  VkExtent2D swapchainExtent = m_core.getSwapchainExtent();
+
+  for (u32 i = 0; i < m_numImages; i++) {
+    VkCommandBuffer cmdBuf = m_fallbackCopyCmdBufs[i];
+    VkImage swapchainImage = m_core.getImage(i);
+    VkImage offlineImage = m_offlineImages[i].m_color->m_image;
+    VkFormat format = m_core.getSwapchainSurfaceFormat().format;
+
+    wrappers::beginCommandBuffer(cmdBuf, VK_COMMAND_BUFFER_USAGE_SIMULTANEOUS_USE_BIT);
+
+    // 1. Transition Offline to Source, Swapchain to Destination
+    wrappers::imageMemBarrier2(
+      cmdBuf,
+      offlineImage,
+      format,
+      1,
+      1,
+      0,
+      VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+      VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL
+    );
+
+    wrappers::imageMemBarrier2(
+      cmdBuf,
+      swapchainImage,
+      format,
+      1,
+      1,
+      0,
+      VK_IMAGE_LAYOUT_UNDEFINED,
+      VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL
+    );
+
+    // NOTE: ???
+    // 2. Use BLIT instead of COPY to automatically scale 1440 down to 1415 gracefully
+    VkImageBlit blitRegion{};
+    blitRegion.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
+    blitRegion.srcOffsets[0] = {0, 0, 0};
+    blitRegion.srcOffsets[1] = {
+      static_cast<s32>(swapchainExtent.width),
+      static_cast<s32>(swapchainExtent.height),
+      1
+    };
+
+    blitRegion.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
+    blitRegion.dstOffsets[0] = {0, 0, 0};
+    blitRegion.dstOffsets[1] = {
+      static_cast<s32>(swapchainExtent.width),
+      static_cast<s32>(swapchainExtent.height),
+      1
+    };
+
+    vkCmdBlitImage(cmdBuf,
+      offlineImage  , VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+      swapchainImage, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+      1, &blitRegion, VK_FILTER_LINEAR);
+
+    // 3. Transition Swapchain back to COLOR_ATTACHMENT_OPTIMAL for ImGui
+    wrappers::imageMemBarrier2(
+      cmdBuf,
+      swapchainImage,
+      format,
+      1,
+      1,
+      0,
+      VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+      VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL
+    );
+
+    wrappers::endCommandBuffer(cmdBuf);
+  }
+}
+
+void VulkanApp::initTransitionCommandBuffers() {
+  m_transitionCmdBufs.resize(m_numImages);
+  m_core.allocateCommandBuffers(m_numImages, m_transitionCmdBufs.data());
+
+  for (u32 i = 0; i < m_numImages; i++) {
+    VkCommandBuffer cmdBuf = m_transitionCmdBufs[i];
+    VkImage currImage = m_core.getImage(i);
+    VkFormat format = m_core.getSwapchainSurfaceFormat().format;
+
+    wrappers::beginCommandBuffer(cmdBuf, VK_COMMAND_BUFFER_USAGE_SIMULTANEOUS_USE_BIT);
+
+    // NOTE: ???
+    // Accept GENERAL as the incoming layout, mapping it smoothly to PRESENT_SRC_KHR
+    wrappers::imageMemBarrier2(
+      cmdBuf,
+      currImage,
+      format,
+      1,
+      1,
+      0,
+      VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+      VK_IMAGE_LAYOUT_PRESENT_SRC_KHR
+    );
+
+    wrappers::endCommandBuffer(cmdBuf, "Failed to record transition command buffer");
+  }
+}
+
+void VulkanApp::initComputeTransitionCommandBuffers() {
+  m_computeTransitionCmdBufs.resize(m_numImages);
+  m_core.allocateCommandBuffers(m_numImages, m_computeTransitionCmdBufs.data());
+
+  for (u32 i = 0; i < m_numImages; i++) {
+    VkCommandBuffer cmdBuf = m_computeTransitionCmdBufs[i];
+    VkImage currImage = m_core.getImage(i);
+    VkFormat format = m_core.getSwapchainSurfaceFormat().format;
+
+    wrappers::beginCommandBuffer(cmdBuf, VK_COMMAND_BUFFER_USAGE_SIMULTANEOUS_USE_BIT);
+
+    // NOTE: ???
+    // Transition directly from GENERAL (Compute Output) back into presentation source
+    wrappers::imageMemBarrier2(
+      cmdBuf,
+      currImage,
+      format,
+      1,
+      1,
+      0,
+      VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+      VK_IMAGE_LAYOUT_PRESENT_SRC_KHR
+    );
+
+    wrappers::endCommandBuffer(cmdBuf, "Failed to record compute transition command buffer");
+  }
 }
 
 void VulkanApp::updateCameraInput(float dt) {
@@ -393,8 +651,13 @@ void VulkanApp::updateUniformBuffers(u32 imageIndex, u32 modelIndex) {
   );
 }
 
-void VulkanApp::beginRendering(VkCommandBuffer cmdBuf, u32 imageIndex, bool firstCommandBuffer) {
-  if (firstCommandBuffer) {
+void VulkanApp::beginRendering(
+  VkCommandBuffer cmdBuf,
+  VkImageView imageView,
+  VkImageView depthView,
+  bool isFirstCommandBuffer
+) {
+  if (isFirstCommandBuffer) {
     VkClearValue clearColor{
       .color = {{0.01f, 0.01f, 0.01f, 1.f}},
     };
@@ -403,14 +666,36 @@ void VulkanApp::beginRendering(VkCommandBuffer cmdBuf, u32 imageIndex, bool firs
       .depthStencil = {.depth = 1.f, .stencil = 0},
     };
 
-    m_core.beginDynamicRendering(cmdBuf, imageIndex, &clearColor, &clearDepth);
+    m_core.beginDynamicRendering(cmdBuf, imageView, depthView, &clearColor, &clearDepth);
   } else {
-    m_core.beginDynamicRendering(cmdBuf, imageIndex, nullptr, nullptr);
+    m_core.beginDynamicRendering(cmdBuf, imageView, depthView, nullptr, nullptr);
   }
 }
 
 void VulkanApp::endRendering(VkCommandBuffer cmdBuf) {
   m_core.endDynamicRendering(cmdBuf);
+}
+
+void VulkanApp::freeComputePostProcessCommandBuffers() {
+  m_core.freeCommandBuffers(m_computePostProcessCmdBufs.size(), m_computePostProcessCmdBufs.data());
+}
+
+void VulkanApp::freeFallbackCommandBuffers() {
+  m_core.freeCommandBuffers(m_fallbackCopyCmdBufs.size(), m_fallbackCopyCmdBufs.data());
+}
+
+void VulkanApp::freeTransitionCommandBuffers() {
+  m_core.freeCommandBuffers(m_transitionCmdBufs.size(), m_transitionCmdBufs.data());
+}
+
+void VulkanApp::freeComputeTransitionCommandBuffers() {
+  m_core.freeCommandBuffers(m_computeTransitionCmdBufs.size(), m_computeTransitionCmdBufs.data());
+}
+
+void VulkanApp::freeDrawCommandBuffers() {
+  for (u32 i = 0; i < m_modelContexts.size(); i++)
+    for (auto& cmdBuf : m_cmdBufs[i])
+      m_core.freeCommandBuffers(cmdBuf.baseMeshDraw.size(), cmdBuf.baseMeshDraw.data());
 }
 
 void VulkanApp::destroySkybox() {
@@ -423,11 +708,24 @@ void VulkanApp::destroyModelContexts() {
   dprint("Destroyed model");
 }
 
-void VulkanApp::destroyPipeline() {
+void VulkanApp::destroyPipelines() {
   for (LightingProgram& p : m_pipelines)
     p.destroy();
 
-  dprint("Destroyed graphics pipeline");
+  m_postprocessPipeline.destroy();
+
+  dprint("Destroyed graphics pipelines");
+}
+
+void VulkanApp::destroyOfflineImages() {
+  for (auto& img : m_offlineImages) {
+    img.m_color->destroy();
+    img.m_depth->destroy();
+    delete img.m_color;
+    delete img.m_depth;
+  }
+
+  dprint("Destroyed offline images");
 }
 
 void VulkanApp::destroyBigTextureArray() {

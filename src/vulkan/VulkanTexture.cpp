@@ -30,18 +30,23 @@ void VulkanTexture::load(const fspath& path, bool isSRGB) {
   m_core->createTexture2D(path, this, format);
 }
 
-void VulkanTexture::destroy() {
+void VulkanTexture::destroyTexture() {
   VkDevice device = m_core->getDevice();
 
   if (m_sampler   != VK_NULL_HANDLE) vkDestroySampler(device, m_sampler, nullptr);
+  if (m_mem       != VK_NULL_HANDLE) vkFreeMemory(device, m_mem, nullptr);
   if (m_imageView != VK_NULL_HANDLE) vkDestroyImageView(device, m_imageView, nullptr);
   if (m_image     != VK_NULL_HANDLE) vkDestroyImage(device, m_image, nullptr);
-  if (m_mem       != VK_NULL_HANDLE) vkFreeMemory(device, m_mem, nullptr);
 
-  m_sampler   = VK_NULL_HANDLE;
   m_imageView = VK_NULL_HANDLE;
   m_image     = VK_NULL_HANDLE;
+  m_sampler   = VK_NULL_HANDLE;
   m_mem       = VK_NULL_HANDLE;
+}
+
+void VulkanTexture::destroy() {
+  destroyTexture();
+  // destroyImage(m_core->getDevice());
 }
 
 void VulkanTexture::loadEctCubemap(const fspath& path) {
