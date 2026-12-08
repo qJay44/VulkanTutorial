@@ -790,6 +790,9 @@ void VulkanCore::createSwapchain(VkExtent2D windowExtent, bool disableSRGB) {
 
   for (u32 i = 0; i < numSwapchainImaages; i++)
     m_imageViews[i] = wrappers::createImageView(m_device, m_images[i], m_swapchainSurfaceFormat.format, VK_IMAGE_ASPECT_COLOR_BIT, 1, false);
+
+  for (u32 i = 0; i < numSwapchainImaages; i++)
+    dbgSetObjectName(m_images[i], std::format("Swapchain image {}", i).c_str());
 }
 
 void VulkanCore::createCommandBufferPool() {
@@ -1098,6 +1101,8 @@ void VulkanCore::createImage(
   // Step 5: bind memory
   res = vkBindImageMemory(m_device, tex->m_image, tex->m_mem, 0);
   CHECK_VK_RESULT(res, "vkBindImageMemory");
+
+  dbgSetObjectName(tex->m_image, tex->dbgName.c_str());
 }
 
 void VulkanCore::updateTextureImage(

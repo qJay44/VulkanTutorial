@@ -35,7 +35,7 @@ protected:
   vec3 m_minPos{FLT_MAX};
 
 protected:
-  [[nodiscard]] virtual Texture* allocateTexture2D() = 0;
+  [[nodiscard]] virtual Texture* allocateTexture2D(std::string name) = 0;
   virtual void populateBuffers(std::vector<Vertex>& vertices, std::vector<u32>& indices) = 0;
   virtual void afterLoad() = 0;
 

@@ -226,8 +226,8 @@ void VulkanModel::destroy() {
 		ubo.destroy(m_core->getDevice());
 }
 
-Texture* VulkanModel::allocateTexture2D() {
-  return new VulkanTexture(m_core);
+Texture* VulkanModel::allocateTexture2D(std::string name) {
+  return new VulkanTexture(m_core, name);
 }
 
 void VulkanModel::populateBuffers(std::vector<Vertex>& vertices, std::vector<u32>& indices) {

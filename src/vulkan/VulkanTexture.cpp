@@ -5,7 +5,8 @@
 
 namespace lve {
 
-VulkanTexture::VulkanTexture(class VulkanCore *core) : m_core(core) {
+VulkanTexture::VulkanTexture(class VulkanCore* core, const std::string& dbgName)
+  : m_core(core), dbgName(dbgName) {
 }
 
 void VulkanTexture::load(const void* data, size_t dataSize, bool isSRGB) {

@@ -253,8 +253,8 @@ void VulkanApp::createOfflineImages() {
                               VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
                               VK_IMAGE_USAGE_STORAGE_BIT;
 
-    m_offlineImages[i].m_color = new VulkanTexture(&m_core);
-    m_offlineImages[i].m_depth = new VulkanTexture(&m_core);
+    m_offlineImages[i].m_color = new VulkanTexture(&m_core, "Offline Texture " + std::to_string(i));
+    m_offlineImages[i].m_depth = new VulkanTexture(&m_core, "Offline Texture " + std::to_string(i));
 
     m_core.createTexture2D(m_offlineImages[i].m_color, swapchainExtent, usage, m_core.getSwapchainSurfaceFormat().format);
     usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;

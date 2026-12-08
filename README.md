@@ -13,6 +13,9 @@
 * `gl_VertexID`    - only in OpenGL
 * `gl_VertexIndex` - only in Vulkan
 
+###### Other:
+* MAKE SURE TO USE CORRECT LOOP CONDITON OVER std::vector THAT HAS RESERVED SPACE
+
 ## BRANCH (TUTORIAL) SPECIFIC NOTES:
 
 ###### ogldev:

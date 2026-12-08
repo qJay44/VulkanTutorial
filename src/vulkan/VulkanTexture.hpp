@@ -5,9 +5,11 @@
 namespace lve {
 
 struct VulkanTexture : public Texture {
-  VulkanTexture(class VulkanCore* core);
+  VulkanTexture(class VulkanCore* core, const std::string& dbgName = "");
 
   VulkanCore* m_core = nullptr;
+  std::string dbgName = "";
+
   VkDeviceMemory m_mem    = VK_NULL_HANDLE;
   VkSampler m_sampler     = VK_NULL_HANDLE;
   VkImage m_image         = VK_NULL_HANDLE;

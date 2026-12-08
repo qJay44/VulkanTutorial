@@ -344,7 +344,7 @@ void CoreModel::loadDiffuseTexture(const fspath& texturesDir, u32 materialIndex)
     if (!m_fallbackTexture) {
       assimpLogger->info("Loading fallback texture");
 
-      m_fallbackTexture = allocateTexture2D();
+      m_fallbackTexture = allocateTexture2D(m_scene->mMaterials[materialIndex]->GetName().C_Str());
       loadTextureFromFile("res/tex/debug/uvChecker.jpg", m_fallbackTexture, true);
     }
 
@@ -488,7 +488,7 @@ void CoreModel::loadTexture(
 
     if (sceneMaterial->GetTexture(assimpType, assimpTexIdx, &assimpPath) == AI_SUCCESS) {
       assert(!myMaterial.textures[myTexType]);
-      Texture* myTex = myMaterial.textures[myTexType] = allocateTexture2D();
+      Texture* myTex = myMaterial.textures[myTexType] = allocateTexture2D(sceneMaterial->GetName().C_Str());
 
       const aiTexture* assimpTex = m_scene->GetEmbeddedTexture(assimpPath.C_Str());
       bool isSRGB = myTexType == CoreMaterial::TextureType_Base;
@@ -525,7 +525,7 @@ void CoreModel::loadColors(u32 materialIndex) {
   const auto& sceneMaterial = m_scene->mMaterials[materialIndex];
   auto& myMaterial = m_materials[materialIndex];
 
-  myMaterial.m_name = sceneMaterial->GetName().C_Str();
+  myMaterial.m_name = sceneMaterial->GetName().C_Str(); // Why its here?
 
   aiColor4D emissiveColor{};
 

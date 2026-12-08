@@ -14,6 +14,23 @@ public:
 
   void init(const std::string& appName, GLFWwindow* window);
 
+  template <typename T>
+  constexpr void dbgSetObjectName(T handle, const char* name) {
+    static auto pfnSetName = reinterpret_cast<PFN_vkSetDebugUtilsObjectNameEXT>(
+      vkGetInstanceProcAddr(m_instance, "vkSetDebugUtilsObjectNameEXT")
+    );
+
+    if (!pfnSetName) return;
+
+    VkDebugUtilsObjectNameInfoEXT nameInfo{};
+    nameInfo.sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_OBJECT_NAME_INFO_EXT;
+    nameInfo.objectType = utils::VulkanObjectType<T>::value;
+    nameInfo.objectHandle = reinterpret_cast<uint64_t>(handle);
+    nameInfo.pObjectName = name;
+
+    pfnSetName(m_device, &nameInfo);
+  }
+
   void allocateCommandBuffers(u32 count, VkCommandBuffer* cmdBufs);
   [[nodiscard]] VulkanBufferAndMemory createSSBO(const void* data, size_t size);
   [[nodiscard]] VulkanBufferAndMemory createIndirectBuffer(const void* data, size_t size);

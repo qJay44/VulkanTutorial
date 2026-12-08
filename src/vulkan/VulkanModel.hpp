@@ -64,7 +64,7 @@ private:
 	std::vector<VulkanMeshEntry> m_alignedMeshes;
 
 private:
-  Texture* allocateTexture2D() override;
+  Texture* allocateTexture2D(std::string name) override;
   void populateBuffers(std::vector<Vertex>& vertices, std::vector<u32>& indices) override;
   void afterLoad() override;
 
