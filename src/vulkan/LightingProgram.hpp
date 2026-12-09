@@ -29,10 +29,23 @@ public:
   static size_t getUniformBuffersSizeVS(size_t numSubmeshes);
   static size_t getUniformBuffersSizeFS();
 
+  static void updateUniformBuffers(
+    VkDevice device,
+    const mat4& WVP,
+    const mat4& world,
+    const std::vector<mat4>& submeshTransformations,
+    const vec4& ambientLight,
+    const vec3& lightDir,
+    const vec4& lightColor,
+    VulkanBufferAndMemory& ubosVS,
+    VulkanBufferAndMemory& ubosFS
+  );
+
   LightingProgram() = default;
 
   virtual void init(
     VulkanCore& core,
+    VkFormat colorFormat,
     VkDescriptorPool descPool,
     VkDescriptorSetLayout textureDescSetLayout,
     VkDescriptorSet textureDescSet,
@@ -50,18 +63,6 @@ public:
   void updateDescriptorSets(
     const ModelDesc& modelDesc,
     std::vector<VkDescriptorSet>& descriptorSets,
-    std::vector<VulkanBufferAndMemory>& ubosVS,
-    std::vector<VulkanBufferAndMemory>& ubosFS
-  );
-
-  void updateUniformBuffers(
-    u32 imageIndex,
-    const mat4& WVP,
-    const mat4& world,
-    const std::vector<mat4>& submeshTransformations,
-    const vec4& ambientLight,
-    const vec3& lightDir,
-    const vec4& lightColor,
     std::vector<VulkanBufferAndMemory>& ubosVS,
     std::vector<VulkanBufferAndMemory>& ubosFS
   );

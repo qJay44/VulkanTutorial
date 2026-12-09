@@ -2,17 +2,21 @@
 
 namespace lve {
 
-void VulkanBaseImage::initBaseImage(VkImageLayout layout, VkFormat format, bool isSwapchainImage) {
+void VulkanBaseImage::initBaseImage(VkImageLayout layout, VkFormat format, bool isSwapchainImage, const std::string& dbgName) {
   m_layout = layout;
   m_format = format;
   m_isSwapchainImage = isSwapchainImage;
+  m_dbgName = dbgName;
 }
 
-void VulkanBaseImage::destroyImage(VkDevice device) {
+void VulkanBaseImage::destroy(VkDevice device) {
   if (m_imageView != VK_NULL_HANDLE) vkDestroyImageView(device, m_imageView, nullptr);
-  if (m_image     != VK_NULL_HANDLE) vkDestroyImage(device, m_image, nullptr);
   m_imageView = VK_NULL_HANDLE;
-  m_image     = VK_NULL_HANDLE;
+
+  if (!m_isSwapchainImage) {
+    if (m_image != VK_NULL_HANDLE) vkDestroyImage(device, m_image, nullptr);
+    m_image = VK_NULL_HANDLE;
+  }
 }
 
 void VulkanBaseImage::transitionLayout(VkCommandBuffer cmdBuf, VkImageLayout newImageLayout) {

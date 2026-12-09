@@ -1,7 +1,7 @@
 #pragma once
 
 #include "VulkanBufferAndMemory.hpp"
-#include "VulkanTexture.hpp"
+#include "texture.hpp"
 
 namespace lve {
 
@@ -15,7 +15,7 @@ struct VulkanMesh {
     m_vb.destroy(device);
 
     if (m_tex) {
-      m_tex->destroyTexture();
+      m_tex->destroy();
       delete m_tex; m_tex = nullptr;
     }
   }

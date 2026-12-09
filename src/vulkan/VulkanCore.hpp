@@ -3,7 +3,7 @@
 #include "VulkanBufferAndMemory.hpp"
 #include "VulkanPhysicalDevices.hpp"
 #include "VulkanQueue.hpp"
-#include "VulkanTexture.hpp"
+#include "texture.hpp"
 
 namespace lve {
 
@@ -32,6 +32,7 @@ public:
   }
 
   void allocateCommandBuffers(u32 count, VkCommandBuffer* cmdBufs);
+  void allocateCommandBuffers(u32 count, std::vector<VkCommandBuffer>& cmdBufs);
   [[nodiscard]] VulkanBufferAndMemory createSSBO(const void* data, size_t size);
   [[nodiscard]] VulkanBufferAndMemory createIndirectBuffer(const void* data, size_t size);
   [[nodiscard]] VulkanBufferAndMemory createUniformBuffer(size_t size);
@@ -43,22 +44,22 @@ public:
   void createTextureFromData(const void* pixels, VkFormat format, VkExtent3D imageExtent, VulkanTexture* tex, bool isCubemap);
   void createTextureCubemap(const fspath& path, VulkanTexture* tex);
 
-  [[nodiscard]] VkDevice& getDevice();
-  [[nodiscard]] u32 getNumImages() const;
-  [[nodiscard]] u32 getMaximumUniformBufferSize() const;
-  [[nodiscard]] GLFWwindow* getWindow() const;
   [[nodiscard]] const VkSwapchainKHR& getSwapchain() const;
   [[nodiscard]] const VkSurfaceFormatKHR& getSwapchainSurfaceFormat() const;
   [[nodiscard]] const VkImage& getImage(u32 index) const;
   [[nodiscard]] const VkImageView& getImageView(u32 index) const;
-  [[nodiscard]] const std::vector<VkImageView>& getImageViews() const;
   [[nodiscard]] const VkImageView& getDepthImageView(u32 index) const;
   [[nodiscard]] const VkPhysicalDeviceLimits& getPhysicalDeviceLimits() const;
-  [[nodiscard]] VulkanQueue* getQueue();
+  [[nodiscard]] VkDevice& getDevice();
+  [[nodiscard]] u32 getNumImages() const;
+  [[nodiscard]] u32 getMaximumUniformBufferSize() const;
+  [[nodiscard]] GLFWwindow* getWindow() const;
   [[nodiscard]] u32 getQueueFamily() const;
   [[nodiscard]] VkExtent2D getFramebufferSize() const;
   [[nodiscard]] VkExtent2D getSwapchainExtent() const;
   [[nodiscard]] VkFormat getDepthFormat() const;
+  [[nodiscard]] VulkanQueue* getQueue();
+  [[nodiscard]] VulkanBaseImage& getSwapchainImage(u32 index);
 
   void beginDynamicRenderingSwapchain(
     VkCommandBuffer cmdBuf,
@@ -78,6 +79,7 @@ public:
   void endDynamicRendering(VkCommandBuffer cmdBuf);
 
   void freeCommandBuffers(u32 count, const VkCommandBuffer* cmdBufs);
+  void freeCommandBuffers(const std::vector<VkCommandBuffer>& cmdBufs);
 
 private:
   struct {
@@ -96,12 +98,11 @@ private:
   VkDevice m_device;
   VkSurfaceFormatKHR m_swapchainSurfaceFormat;
   VkSwapchainKHR m_swapchain;
-  std::vector<VkImage> m_images;
-  std::vector<VkImageView> m_imageViews;
+  std::vector<VulkanBaseImage> m_swapchainImages;
+  std::vector<VulkanTexture> m_depthImages;
   VkCommandPool m_cmdBufPool;
   VulkanQueue m_queue;
   VkCommandBuffer m_copyCmdBuf;
-  std::vector<VulkanTexture> m_depthImages;
 
   friend class ImGuiRenderer;
 

@@ -4,6 +4,7 @@ namespace lve {
 
 void LightingProgram::init(
   VulkanCore& core,
+  VkFormat colorFormat,
   VkDescriptorPool descPool,
   VkDescriptorSetLayout textureDescSetLayout,
   VkDescriptorSet textureDescSet,
@@ -28,7 +29,7 @@ void LightingProgram::init(
     .pData = &lightingMode,
   };
 
-  VulkanGraphicsPipeline::init(core, descPool, vs, fs, nullptr, &specInfo);
+  VulkanGraphicsPipeline::init(core, colorFormat, descPool, vs, fs, nullptr, &specInfo);
 }
 
 size_t LightingProgram::getUniformBuffersSizeVS(size_t numSubmeshes) {
@@ -37,6 +38,38 @@ size_t LightingProgram::getUniformBuffersSizeVS(size_t numSubmeshes) {
 
 size_t LightingProgram::getUniformBuffersSizeFS() {
   return sizeof(UniformDataFS);
+}
+
+void LightingProgram::updateUniformBuffers(
+  VkDevice device,
+  const mat4& WVP,
+  const mat4& world,
+  const std::vector<mat4>& submeshTransformations,
+  const vec4& ambientLight,
+  const vec3& lightDir,
+  const vec4& lightColor,
+  VulkanBufferAndMemory& ubosVS,
+  VulkanBufferAndMemory& ubosFS
+) {
+  std::vector<UniformDataVS> uboDatasVS(submeshTransformations.size());
+
+  for (size_t i = 0; i < uboDatasVS.size(); i++) {
+    mat4 worldAndBase = world * submeshTransformations[i];
+    mat4 normalMatrix = glm::transpose(glm::inverse(mat3(worldAndBase)));
+
+    uboDatasVS[i].WVP = WVP * submeshTransformations[i];
+    uboDatasVS[i].normalMatrix = normalMatrix;
+  }
+
+  ubosVS.update(device, uboDatasVS.data(), sizeof(UniformDataVS) * uboDatasVS.size());
+
+  UniformDataFS uboDataFS{
+    .ambientLight = ambientLight,
+    .lightDir = vec4(lightDir, 0.f),
+    .lightColor = lightColor,
+  };
+
+  ubosFS.update(device, &uboDataFS, sizeof(UniformDataFS));
 }
 
 void LightingProgram::destroy() {
@@ -141,7 +174,7 @@ void LightingProgram::updateDescriptorSets(
       .dstBinding = Binding_UniformVS,
       .dstArrayElement = 0,
       .descriptorCount = 1,
-      .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
+      .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
       .pImageInfo = nullptr,
       .pBufferInfo = &bufferInfo_UniformsVS[i],
       .pTexelBufferView = nullptr,
@@ -177,38 +210,6 @@ void LightingProgram::updateDescriptorSets(
   vkUpdateDescriptorSets(m_device, writeDescriptorSets.size(), writeDescriptorSets.data(), 0, nullptr);
 }
 
-void LightingProgram::updateUniformBuffers(
-  u32 imageIndex,
-  const mat4& WVP,
-  const mat4& world,
-  const std::vector<mat4>& submeshTransformations,
-  const vec4& ambientLight,
-  const vec3& lightDir,
-  const vec4& lightColor,
-  std::vector<VulkanBufferAndMemory>& ubosVS,
-  std::vector<VulkanBufferAndMemory>& ubosFS
-) {
-  std::vector<UniformDataVS> uboDatasVS(submeshTransformations.size());
-
-  for (size_t i = 0; i < uboDatasVS.size(); i++) {
-    mat4 worldAndBase = world * submeshTransformations[i];
-    mat4 normalMatrix = glm::transpose(glm::inverse(mat3(worldAndBase)));
-
-    uboDatasVS[i].WVP = WVP * submeshTransformations[i];
-    uboDatasVS[i].normalMatrix = normalMatrix;
-  }
-
-  ubosVS[imageIndex].update(m_device, uboDatasVS.data(), sizeof(UniformDataVS) * uboDatasVS.size());
-
-  UniformDataFS uboDataFS{
-    .ambientLight = ambientLight,
-    .lightDir = vec4(lightDir, 0.f),
-    .lightColor = lightColor,
-  };
-
-  ubosFS[imageIndex].update(m_device, &uboDataFS, sizeof(UniformDataFS));
-}
-
 std::vector<VkDescriptorSetLayout> LightingProgram::createDescriptorSetLayouts(VulkanCore& core) {
   std::vector<VkDescriptorSetLayoutBinding> layoutBindings{
     {
@@ -227,7 +228,7 @@ std::vector<VkDescriptorSetLayout> LightingProgram::createDescriptorSetLayouts(V
     },
     {
       .binding = Binding_UniformVS,
-      .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
+      .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
       .descriptorCount = 1,
       .stageFlags = VK_SHADER_STAGE_VERTEX_BIT,
       .pImmutableSamplers = nullptr,

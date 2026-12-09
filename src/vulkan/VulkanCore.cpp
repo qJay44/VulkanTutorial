@@ -128,7 +128,7 @@ void VulkanCore::init(const std::string& appName, GLFWwindow* window) {
   m_queueFamily = m_physDevices.selectDevice(VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT, true);
 
   createLogicalDevice();
-  createSwapchain(utils::GetWindowExtent(window), true); // WARNING: Temporary workaround
+  createSwapchain(utils::GetWindowExtent(window), false);
   createCommandBufferPool();
   createQueue();
 
@@ -149,6 +149,12 @@ void VulkanCore::allocateCommandBuffers(u32 count, VkCommandBuffer* cmdBufs) {
   VkResult res = vkAllocateCommandBuffers(m_device, &cmdBufAllocInfo, cmdBufs);
   CHECK_VK_RESULT(res, "vkCreateImageView");
   dprint("Command buffers created: [{}]", count);
+}
+
+void VulkanCore::allocateCommandBuffers(u32 count, std::vector<VkCommandBuffer>& cmdBufs) {
+  assert(cmdBufs.empty());
+  cmdBufs.resize(count);
+  allocateCommandBuffers(count, cmdBufs.data());
 }
 
 VulkanBufferAndMemory VulkanCore::createSSBO(const void* data, size_t size) {
@@ -239,7 +245,11 @@ VkDescriptorPool VulkanCore::createDescriptorPool(
 }
 
 void VulkanCore::createUniformBuffers(std::vector<VulkanBufferAndMemory>& ubos, size_t size) {
-  ubos.resize(m_images.size());
+  u32 maxUniformBufferRange = getPhysicalDeviceLimits().maxUniformBufferRange;
+  if (size > maxUniformBufferRange)
+    error("[VulkanCore::createUniformBuffes] Requested uniform buffer size [{}] exceeds deice limit [{}]", size, maxUniformBufferRange);
+
+  ubos.resize(m_swapchainImages.size());
   for (auto& ubo : ubos)
     ubo = createUniformBuffer(size);
 }
@@ -368,22 +378,6 @@ void VulkanCore::createTextureCubemap(const fspath& path, VulkanTexture* tex) {
   free(p);
 }
 
-VkDevice& VulkanCore::getDevice() {
-  return m_device;
-}
-
-u32 VulkanCore::getNumImages() const {
-  return static_cast<u32>(m_images.size());
-}
-
-u32 VulkanCore::getMaximumUniformBufferSize() const {
-  return m_physDevices.selected().m_devProps.limits.maxUniformBufferRange;
-}
-
-GLFWwindow* VulkanCore::getWindow() const {
-  return m_window;
-}
-
 const VkSwapchainKHR& VulkanCore::getSwapchain() const {
   return m_swapchain;
 }
@@ -393,19 +387,15 @@ const VkSurfaceFormatKHR& VulkanCore::getSwapchainSurfaceFormat() const {
 }
 
 const VkImage& VulkanCore::getImage(u32 index) const {
-  if (index >= m_images.size())
-    error("[VulkanCore::getImage] Invalid image index: [{}], available images: [{}]", index, m_images.size());
-  return m_images[index];
+  if (index >= m_swapchainImages.size())
+    error("[VulkanCore::getImage] Invalid image index: [{}], available images: [{}]", index, m_swapchainImages.size());
+  return m_swapchainImages[index].m_image;
 }
 
 const VkImageView& VulkanCore::getImageView(u32 index) const {
-  if (index >= m_imageViews.size())
-    error("[VulkanCore::getImageView] Invalid view image index: [{}], available view images: [{}]", index, m_imageViews.size());
-  return m_imageViews[index];
-}
-
-const std::vector<VkImageView>& VulkanCore::getImageViews() const {
-  return m_imageViews;
+  if (index >= m_swapchainImages.size())
+    error("[VulkanCore::getImageView] Invalid view image index: [{}], available view images: [{}]", index, m_swapchainImages.size());
+  return m_swapchainImages[index].m_imageView;
 }
 
 const VkImageView &VulkanCore::getDepthImageView(u32 index) const {
@@ -418,9 +408,19 @@ const VkPhysicalDeviceLimits& VulkanCore::getPhysicalDeviceLimits() const {
   return m_physDevices.selected().m_devProps.limits;
 }
 
-VulkanQueue* VulkanCore::getQueue() {
-  return &m_queue;
+VkDevice& VulkanCore::getDevice() {
+  return m_device;
 }
+
+u32 VulkanCore::getNumImages() const {
+  return static_cast<u32>(m_swapchainImages.size());
+}
+
+u32 VulkanCore::getMaximumUniformBufferSize() const {
+  return m_physDevices.selected().m_devProps.limits.maxUniformBufferRange;
+}
+
+GLFWwindow *VulkanCore::getWindow() const { return m_window; }
 
 u32 VulkanCore::getQueueFamily() const { return m_queueFamily; }
 
@@ -436,43 +436,61 @@ VkFormat VulkanCore::getDepthFormat() const {
   return m_physDevices.selected().m_depthFormat;
 }
 
+VulkanQueue* VulkanCore::getQueue() {
+  return &m_queue;
+}
+
+VulkanBaseImage& VulkanCore::getSwapchainImage(u32 index) {
+  if (index >= m_swapchainImages.size())
+    error("[VulkanCore::getSwapchainImage] Invalid image index: [{}], available images: [{}]", index, m_swapchainImages.size());
+  return m_swapchainImages[index];
+}
+
 void VulkanCore::beginDynamicRenderingSwapchain(
   VkCommandBuffer cmdBuf,
   u32 imageIndex,
   VkClearValue* clearColor,
   VkClearValue* clearDepth
 ) {
-  VkImageView colorView = m_imageViews[imageIndex];
+  VkImageView colorView = m_swapchainImages[imageIndex].m_imageView;
   VkImageView depthView = m_depthImages[imageIndex].m_imageView;
   beginDynamicRendering(cmdBuf, colorView, depthView, clearColor, clearDepth);
 }
 
 void VulkanCore::beginDynamicRendering(VkCommandBuffer cmdBuf, VkImageView imageView, VkImageView depthView, VkClearValue* clearColor, VkClearValue* clearDepth) {
-  VkRenderingAttachmentInfoKHR colorAttachment{
-    .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO_KHR,
-    .pNext = nullptr,
-    .imageView = imageView,
-    .imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-    .resolveMode = VK_RESOLVE_MODE_NONE,
-    .resolveImageView = VK_NULL_HANDLE,
-    .resolveImageLayout = VK_IMAGE_LAYOUT_UNDEFINED,
-    .loadOp = clearColor ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD,
-    .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
-    .clearValue = clearColor ? *clearColor : VkClearValue{},
-  };
+  bool useColor = imageView != VK_NULL_HANDLE;
+  bool useDepth = depthView != VK_NULL_HANDLE;
 
-  VkRenderingAttachmentInfoKHR depthAttachment{
-    .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO_KHR,
-    .pNext = nullptr,
-    .imageView = depthView,
-    .imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
-    .resolveMode = VK_RESOLVE_MODE_NONE,
-    .resolveImageView = VK_NULL_HANDLE,
-    .resolveImageLayout = VK_IMAGE_LAYOUT_UNDEFINED,
-    .loadOp = clearDepth ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD,
-    .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
-    .clearValue = clearDepth ? *clearDepth : VkClearValue{},
-  };
+  VkRenderingAttachmentInfoKHR colorAttachment{};
+  VkRenderingAttachmentInfoKHR depthAttachment{};
+
+  if (useColor)
+    colorAttachment = {
+      .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO_KHR,
+      .pNext = nullptr,
+      .imageView = imageView,
+      .imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+      .resolveMode = VK_RESOLVE_MODE_NONE,
+      .resolveImageView = VK_NULL_HANDLE,
+      .resolveImageLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+      .loadOp = clearColor ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD,
+      .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
+      .clearValue = clearColor ? *clearColor : VkClearValue{},
+    };
+
+  if (useDepth)
+    depthAttachment = {
+      .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO_KHR,
+      .pNext = nullptr,
+      .imageView = depthView,
+      .imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+      .resolveMode = VK_RESOLVE_MODE_NONE,
+      .resolveImageView = VK_NULL_HANDLE,
+      .resolveImageLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+      .loadOp = clearDepth ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD,
+      .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
+      .clearValue = clearDepth ? *clearDepth : VkClearValue{},
+    };
 
   VkRenderingInfoKHR renderingInfo{
     .sType = VK_STRUCTURE_TYPE_RENDERING_INFO_KHR,
@@ -482,8 +500,8 @@ void VulkanCore::beginDynamicRendering(VkCommandBuffer cmdBuf, VkImageView image
     .layerCount = 1,
     .viewMask = 0,
     .colorAttachmentCount = 1,
-    .pColorAttachments = &colorAttachment,
-    .pDepthAttachment = &depthAttachment,
+    .pColorAttachments = useColor ? &colorAttachment : nullptr,
+    .pDepthAttachment = useDepth ? &depthAttachment : nullptr,
     .pStencilAttachment = nullptr,
   };
 
@@ -499,32 +517,45 @@ void VulkanCore::freeCommandBuffers(u32 count, const VkCommandBuffer *cmdBufs) {
   vkFreeCommandBuffers(m_device, m_cmdBufPool, count, cmdBufs);
 }
 
+void VulkanCore::freeCommandBuffers(const std::vector<VkCommandBuffer>& cmdBufs) {
+  assert(!cmdBufs.empty());
+  freeCommandBuffers(cmdBufs.size(), cmdBufs.data());
+}
+
 VulkanBufferAndMemory VulkanCore::createBufferInternal(VkBufferUsageFlagBits requestedUsage, const void* data, size_t size) {
 	VkBufferUsageFlags usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
 	VkMemoryPropertyFlags memProps = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
 									                 VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
 
   const auto& physDeviceMemProps = m_physDevices.selected().m_memProps;
+  VulkanBufferAndMemory stagingBuf;
 
-  auto stagingBuf = VulkanBufferAndMemory::createBuffer(m_device, physDeviceMemProps, size, usage, memProps);
+  if (data) {
+    stagingBuf = VulkanBufferAndMemory::createBuffer(m_device, physDeviceMemProps, size, usage, memProps);
 
-	void* mem = NULL;
-	VkDeviceSize offset = 0;
-	VkMemoryMapFlags flags = 0;
-	VkResult res = vkMapMemory(m_device, stagingBuf.m_mem, offset, stagingBuf.m_allocationSize, flags, &mem);
-	CHECK_VK_RESULT(res, "vkMapMemory");
+    void* mem = NULL;
+    VkDeviceSize offset = 0;
+    VkMemoryMapFlags flags = 0;
+    VkResult res = vkMapMemory(m_device, stagingBuf.m_mem, offset, stagingBuf.m_allocationSize, flags, &mem);
+    CHECK_VK_RESULT(res, "vkMapMemory");
 
-	memcpy(mem, data, size);
+    memcpy(mem, data, size);
 
-	vkUnmapMemory(m_device, stagingBuf.m_mem);
+    vkUnmapMemory(m_device, stagingBuf.m_mem);
+  }
 
 	usage = requestedUsage | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
 	memProps = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
+
+  if (!data)
+    memProps |= VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+
 	auto resultBuffer = VulkanBufferAndMemory::createBuffer(m_device, physDeviceMemProps, size, usage, memProps);
 
-  copyBufferToBuffer(stagingBuf.m_buffer, resultBuffer.m_buffer, size);
-
-	stagingBuf.destroy(m_device);
+  if (data) {
+    copyBufferToBuffer(stagingBuf.m_buffer, resultBuffer.m_buffer, size);
+    stagingBuf.destroy(m_device);
+  }
 
 	return resultBuffer;
 }
@@ -592,7 +623,7 @@ void VulkanCore::createInstance(const std::string& appName) {
 }
 
 void VulkanCore::createDebugMessageCallback() {
-  if (!enableValidationLayers)
+  if constexpr (!enableValidationLayers)
     return;
 
   VkDebugUtilsMessengerCreateInfoEXT createInfo{
@@ -615,13 +646,13 @@ void VulkanCore::createDebugMessageCallback() {
 
   auto func = (PFN_vkCreateDebugUtilsMessengerEXT)vkGetInstanceProcAddr(m_instance, "vkCreateDebugUtilsMessengerEXT");
   VkResult res = func ? func(m_instance, &createInfo, nullptr, &m_debugMessenger) : VK_ERROR_EXTENSION_NOT_PRESENT;
-  CHECK_VK_RESULT(res, "[VulkanCore::createDebugMessageCallback] Failed to set up debug messenger");
+  CHECK_VK_RESULT(res, "Failed to set up debug messenger");
   dprint("Created debug utils");
 }
 
 void VulkanCore::createSurface(GLFWwindow* window) {
   VkResult res = glfwCreateWindowSurface(m_instance, window, nullptr, &m_surface);
-  CHECK_VK_RESULT(res, "[VulkanCore::createSurface] Can't create GLFW window surface");
+  CHECK_VK_RESULT(res, "createSurface] Can't create GLFW window surface");
   dprint("Created GLFW window surface");
 }
 
@@ -706,7 +737,7 @@ void VulkanCore::createLogicalDevice() {
   deviceFeatures.geometryShader = VK_TRUE;
   deviceFeatures.tessellationShader = VK_TRUE;
   deviceFeatures.multiDrawIndirect = VK_TRUE;
-  // deviceFeatures.samplerAnisotropy = VK_TRUE;
+  // deviceFeatures.samplerAnisotropy = VK_TRUE; // NOTE: OGLDEV Uses this in tutorials but never said anything about it
 
   VkDeviceCreateInfo deviceCreateInfo{
     .sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
@@ -735,21 +766,21 @@ void VulkanCore::createSwapchain(VkExtent2D windowExtent, bool disableSRGB) {
   VkPresentModeKHR presentMode = ChoosePresentMode(presentModes);
   VkExtent2D swapchainExtent = ChooseSwapExtent(surfaceCaps, windowExtent);
 
+  VkImageUsageFlags imageUsage =
+    VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
+    VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
+    VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+
   // NOTE: OGLDEV note:
   // Temporary workaround to allow a compute shader to render directly into the swapchain image.
   // This is not a good idea in general, but it works for this tutorial.
   if (disableSRGB) {
-    m_swapchainSurfaceFormat.format = VK_FORMAT_R8G8B8A8_UNORM; // Supposed to be BGRA
+    m_swapchainSurfaceFormat.format = VK_FORMAT_R8G8B8A8_UNORM; // Supposed to be BGRA (compute shader layout requires it to be rgba)
     m_swapchainSurfaceFormat.colorSpace = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
+    imageUsage |= VK_IMAGE_USAGE_STORAGE_BIT;
   } else {
     m_swapchainSurfaceFormat = ChooseSurfaceFormatAndColorSpace(physDevice.m_surfaceFormats);
   }
-
-  VkImageUsageFlags imageUsage =
-    VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
-    VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
-    VK_IMAGE_USAGE_TRANSFER_DST_BIT |
-    VK_IMAGE_USAGE_STORAGE_BIT;
 
   VkSwapchainCreateInfoKHR swapchainCreateInfo{
     .sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR,
@@ -782,17 +813,18 @@ void VulkanCore::createSwapchain(VkExtent2D windowExtent, bool disableSRGB) {
   assert(numImages == numSwapchainImaages);
   dprint("Num images: [{}]", numSwapchainImaages);
 
-  m_images.resize(numSwapchainImaages);
-  m_imageViews.resize(numSwapchainImaages);
+  m_swapchainImages.resize(numSwapchainImaages);
+  std::vector<VkImage> images(numSwapchainImaages);
 
-  res = vkGetSwapchainImagesKHR(m_device, m_swapchain, &numSwapchainImaages, m_images.data());
+  res = vkGetSwapchainImagesKHR(m_device, m_swapchain, &numSwapchainImaages, images.data());
   CHECK_VK_RESULT(res, "vkGetSwapchainImagesKHR (2)");
 
-  for (u32 i = 0; i < numSwapchainImaages; i++)
-    m_imageViews[i] = wrappers::createImageView(m_device, m_images[i], m_swapchainSurfaceFormat.format, VK_IMAGE_ASPECT_COLOR_BIT, 1, false);
-
-  for (u32 i = 0; i < numSwapchainImaages; i++)
-    dbgSetObjectName(m_images[i], std::format("Swapchain image {}", i).c_str());
+  for (u32 i = 0; i < numSwapchainImaages; i++) {
+    m_swapchainImages[i].initBaseImage(VK_IMAGE_LAYOUT_UNDEFINED, m_swapchainSurfaceFormat.format, true);
+    m_swapchainImages[i].m_image = images[i];
+    m_swapchainImages[i].m_imageView = wrappers::createImageView(m_device, images[i], m_swapchainSurfaceFormat.format, VK_IMAGE_ASPECT_COLOR_BIT, 1, false);
+    dbgSetObjectName(m_swapchainImages[i].m_image, std::format("Swapchain image {}", i).c_str());
+  }
 }
 
 void VulkanCore::createCommandBufferPool() {
@@ -849,8 +881,8 @@ void VulkanCore::destroyCommandBufferPool() {
 }
 
 void VulkanCore::destroySwapchain() {
-  for (auto& imageView : m_imageViews)
-    vkDestroyImageView(m_device, imageView, nullptr);
+  for (auto& image : m_swapchainImages)
+    image.destroy(m_device);
   vkDestroySwapchainKHR(m_device, m_swapchain, nullptr);
   dprint("Destroyed image views and swapchain");
 }
@@ -1102,7 +1134,7 @@ void VulkanCore::createImage(
   res = vkBindImageMemory(m_device, tex->m_image, tex->m_mem, 0);
   CHECK_VK_RESULT(res, "vkBindImageMemory");
 
-  dbgSetObjectName(tex->m_image, tex->dbgName.c_str());
+  dbgSetObjectName(tex->m_image, tex->m_dbgName.c_str());
 }
 
 void VulkanCore::updateTextureImage(

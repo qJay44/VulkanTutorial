@@ -9,6 +9,8 @@ namespace {
 #define MAX_TEXTURES 4096
 #define BIT_TEXTURE_ARRAY_BINDING 0
 
+constexpr VkFormat OffscreenColorFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
+
 void GLFW_KeyCallback(GLFWwindow* window, int key, int scancode, int action, int mods) {
   auto* app = (VulkanApp*)glfwGetWindowUserPointer(window);
   app->keyCallback(window, key, scancode, action, mods);
@@ -81,12 +83,12 @@ VulkanApp::VulkanApp(const char* appName) {
   createModelsConfigs();
   createDescriptorPool();
   createBigTextureArray();
-  createOfflineImages();
+  createOffscreenImages();
   createPipelines();
   createModelsContexts();
   createSkybox("res/tex/skyboxes/ect/cedar_bridge_sunset_1_4k.hdr");
 
-  allocateDrawCommandBuffers();
+  allocateCommandBuffers();
   recordCommandBuffers();
 
   m_camera.pos.z = -2.f;
@@ -98,18 +100,14 @@ VulkanApp::VulkanApp(const char* appName) {
 VulkanApp::~VulkanApp() {
   // vkDeviceWaitIdle(m_device);
 
-  freeComputePostProcessCommandBuffers();
-  freeFallbackCommandBuffers();
-  freeTransitionCommandBuffers();
-  freeComputeTransitionCommandBuffers();
-  freeDrawCommandBuffers();
+  freeCommandBuffers();
 
   dprint("Freed command buffers");
 
   destroySkybox();
   destroyModelContexts();
   destroyPipelines();
-  destroyOfflineImages();
+  destroyOffscreenImages();
   destroyBigTextureArray();
   destroyDescriptorPool();
   destroyShaders();
@@ -152,34 +150,23 @@ void VulkanApp::render() {
       updateUniformBuffers(imageIndex, i);
 
     std::vector<VkCommandBuffer> submissionCmdBufs;
-    submissionCmdBufs.reserve(m_modelContexts.size() + 1); // +1 is either post-process or fallback blit
+    submissionCmdBufs.reserve(m_modelContexts.size() + 2); // +1 is either tone map or fallback blit; +1 ImGui transition or native
 
     // 1. Geomtry pass
     for (size_t i = 0; i < m_modelContexts.size(); i++)
       submissionCmdBufs.push_back(m_cmdBufs[i][m_lightingMode].baseMeshDraw[imageIndex]);
 
     // 2. Resolve post-processing and presentation chains
-    if (m_enablePostprocess) {
-      submissionCmdBufs.push_back(m_computePostProcessCmdBufs[imageIndex]);
-
-      if (m_showGui) {
-        m_gui.update();
-        // Since compute left the swapchain in GENERAL, tell ImGui to transition from GENERAL to COLOR_ATTACHMENT_OPTIMAL
-        submissionCmdBufs.push_back(m_gui.prepareCommandBuffer(imageIndex));
-      } else {
-        // Submit your specialized compute presentation barrier
-        // This links COMPUTE_SHADER_BIT directly to the presentation engine
-        submissionCmdBufs.push_back(m_computeTransitionCmdBufs[imageIndex]);
-      }
-    } else {
+    if (m_enableToneMapping)
+      submissionCmdBufs.push_back(m_toneMappingCmdBufs[imageIndex]);
+    else
       submissionCmdBufs.push_back(m_fallbackCopyCmdBufs[imageIndex]);
 
-      if (m_showGui) {
-        m_gui.update();
-        submissionCmdBufs.push_back(m_gui.prepareCommandBuffer(imageIndex));
-      } else {
-        submissionCmdBufs.push_back(m_transitionCmdBufs[imageIndex]);
-      }
+    if (m_showGui) {
+      m_gui.update();
+      submissionCmdBufs.push_back(m_gui.prepareCommandBuffer(imageIndex));
+    } else {
+      submissionCmdBufs.push_back(m_swapchainColorToPresentCmdBufs[imageIndex]);
     }
 
     m_pQueue->submitAsync(submissionCmdBufs.data(), submissionCmdBufs.size(), imageIndex);
@@ -220,8 +207,8 @@ void VulkanApp::createModelsContexts() {
     createDescriptorSets(i, modelsDescs[i]);
   }
 
-  m_postprocessPipeline.allocateDescriptorSets(m_numImages, m_postprocesseDescSets);
-  m_postprocessPipeline.updateDescriptorSets(m_postprocesseDescSets, m_core.getImageViews(), m_offlineImages);
+  m_toneMappingPipeline.allocateDescriptorSets(m_toneMappingDescSets);
+  m_toneMappingPipeline.updateDescriptorSets(m_toneMappingDescSets, m_offscreenImages);
 
   updateBaseTextureIndices(modelsDescs);
   m_bigTextureArray.createTextureArray(modelsDescs);
@@ -234,7 +221,7 @@ void VulkanApp::createDescriptorPool() {
   u32 textureCount       = commonCount * MAX_TEXTURES;
   u32 uniformBufferCount = commonCount * 2; // UBO: matrices, light
   u32 storageBufferCount = commonCount * 3; // SSBO: vertices, indices, metadatas
-  u32 storageImageCount  = m_numImages * 2; // output and input images for the CS
+  u32 storageImageCount  = 0;
 
   m_descriptorPool = m_core.createDescriptorPool(textureCount, uniformBufferCount, storageBufferCount, storageImageCount, maxSets);
 }
@@ -243,22 +230,24 @@ void VulkanApp::createBigTextureArray() {
   m_bigTextureArray.init(m_core.getDevice(), m_descriptorPool, MAX_TEXTURES, BIT_TEXTURE_ARRAY_BINDING);
 }
 
-void VulkanApp::createOfflineImages() {
-  m_offlineImages.resize(m_numImages);
+void VulkanApp::createOffscreenImages() {
+  m_offscreenImages.resize(m_numImages);
   VkExtent2D swapchainExtent = m_core.getSwapchainExtent();
+  VkImageUsageFlags colorUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
+                            VK_IMAGE_USAGE_SAMPLED_BIT |
+                            VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
+                            VK_IMAGE_USAGE_STORAGE_BIT;
 
-  for (u32 i = 0; i < m_offlineImages.size(); i++) {
-    VkImageUsageFlags usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
-                              VK_IMAGE_USAGE_SAMPLED_BIT |
-                              VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
-                              VK_IMAGE_USAGE_STORAGE_BIT;
+  VkImageUsageFlags depthUsage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
+  VkFormat depthFormat = m_core.getDepthFormat();
 
-    m_offlineImages[i].m_color = new VulkanTexture(&m_core, "Offline Texture " + std::to_string(i));
-    m_offlineImages[i].m_depth = new VulkanTexture(&m_core, "Offline Texture " + std::to_string(i));
+  for (u32 i = 0; i < m_offscreenImages.size(); i++) {
 
-    m_core.createTexture2D(m_offlineImages[i].m_color, swapchainExtent, usage, m_core.getSwapchainSurfaceFormat().format);
-    usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
-    m_core.createTexture2D(m_offlineImages[i].m_depth, swapchainExtent, usage, m_core.getDepthFormat());
+    m_offscreenImages[i].m_color = new VulkanTexture(&m_core, "Offscreen Texture " + std::to_string(i));
+    m_offscreenImages[i].m_depth = new VulkanTexture(&m_core, "Offscreen Texture " + std::to_string(i));
+
+    m_core.createTexture2D(m_offscreenImages[i].m_color, swapchainExtent, colorUsage, OffscreenColorFormat);
+    m_core.createTexture2D(m_offscreenImages[i].m_depth, swapchainExtent, depthUsage, depthFormat);
   }
 }
 
@@ -266,6 +255,7 @@ void VulkanApp::createPipelines() {
   for (u32 i = 0; i < LightingProgram::LightingMode_NumLightingMode; i++) {
     m_pipelines[i].init(
       m_core,
+      OffscreenColorFormat,
       m_descriptorPool,
       m_bigTextureArray.getDescriptorSetLayout(),
       m_bigTextureArray.getDescriptorSets(),
@@ -275,18 +265,23 @@ void VulkanApp::createPipelines() {
     );
   }
 
-  m_postprocessPipeline.init(m_core, m_descriptorPool, "src/shaders/compute/postprocess.comp");
+  m_toneMappingPipeline.init(m_core, m_descriptorPool);
 }
 
 void VulkanApp::createSkybox(const fspath &path) {
-  m_skybox.init(&m_core, path);
+  // m_skybox.init(&m_core, path);
 }
 
 void VulkanApp::createUniformBuffers(u32 modelIdx) {
-  size_t uniformBufferSizeVS = LightingProgram::getUniformBuffersSizeVS(m_modelContexts[modelIdx].m_model.getNumMeshes());
+  ModelContext& modelContext = m_modelContexts[modelIdx];
+  size_t uniformBufferSizeVS = LightingProgram::getUniformBuffersSizeVS(modelContext.m_model.getNumMeshes());
   size_t uniformBufferSizeFS = LightingProgram::getUniformBuffersSizeFS();
-  m_core.createUniformBuffers(m_modelContexts[modelIdx].m_uniformBuffersVS, uniformBufferSizeVS);
-  m_core.createUniformBuffers(m_modelContexts[modelIdx].m_uniformBuffersFS, uniformBufferSizeFS);
+
+  modelContext.m_uniformBuffersVS.resize(m_numImages);
+  for (u32 i = 0; i < m_numImages; i++)
+    modelContext.m_uniformBuffersVS[i] = m_core.createSSBO(nullptr, uniformBufferSizeVS);
+
+  m_core.createUniformBuffers(modelContext.m_uniformBuffersFS, uniformBufferSizeFS);
 }
 
 void VulkanApp::createDescriptorSets(u32 modelIdx, ModelDesc& md) {
@@ -306,198 +301,112 @@ void VulkanApp::updateBaseTextureIndices(std::vector<ModelDesc>& modelDescs) {
   }
 }
 
-void VulkanApp::allocateDrawCommandBuffers() {
+void VulkanApp::allocateCommandBuffers() {
   m_cmdBufs.resize(m_modelContexts.size());
 
   for (u32 i = 0; i < m_modelContexts.size(); i++) {
     m_cmdBufs[i].resize(LightingProgram::LightingMode_NumLightingMode);
 
-    for (auto& lightingCmdBuf : m_cmdBufs[i]) {
-      lightingCmdBuf.baseMeshDraw.resize(m_numImages);
-      m_core.allocateCommandBuffers(m_numImages, lightingCmdBuf.baseMeshDraw.data());
-    }
+    for (auto& lightingCmdBuf : m_cmdBufs[i])
+      m_core.allocateCommandBuffers(m_numImages, lightingCmdBuf.baseMeshDraw);
   }
+
+  m_core.allocateCommandBuffers(m_numImages, m_swapchainColorToPresentCmdBufs);
+  m_core.allocateCommandBuffers(m_numImages, m_toneMappingCmdBufs);
+  m_core.allocateCommandBuffers(m_numImages, m_fallbackCopyCmdBufs);
 }
 
 void VulkanApp::recordCommandBuffers() {
   // 1. Bake the baseline mesh draw calls (No conditional post-process paths inside here anymore)
   for (u32 modelIdx = 0; modelIdx < m_modelContexts.size(); modelIdx++)
     for (u32 lightMode = 0; lightMode < LightingProgram::LightingMode_NumLightingMode; lightMode++)
-      recordCommandBuffersInternal(modelIdx, lightMode, m_cmdBufs[modelIdx][lightMode].baseMeshDraw);
+      recordRenderingCommandBuffers(modelIdx, lightMode, m_cmdBufs[modelIdx][lightMode].baseMeshDraw);
 
   // 2. Bake your standalone post-process pipeline dispatches
-  initComputePostProcessCommandBuffers();
+  recordToneMappingCommandBuffers();
 
   // 3. Bake your standalone fallback image-copy transfers
-  initFallbackCommandBuffers();
+  recordFallbackCopyCommandBuffers();
 
   // 4. Bake your standalone layout transition handoffs
-  initTransitionCommandBuffers();
-  initComputeTransitionCommandBuffers();
+  recordSwapchainColorToPresentCommandBuffers();
 }
 
-void VulkanApp::recordCommandBuffersInternal(u32 modelIdx, u32 lightingMode, std::vector<VkCommandBuffer>& cmdBufs) {
+void VulkanApp::recordRenderingCommandBuffers(u32 modelIdx, u32 lightingMode, std::vector<VkCommandBuffer>& cmdBufs) {
   bool isFirstModel = modelIdx == 0;
 
-  VkFormat swapchainFormat = m_core.getSwapchainSurfaceFormat().format;
-  VkFormat depthFormat = m_core.getDepthFormat();
-  VkExtent2D swapchainExtent = m_core.getSwapchainExtent();
   VkImageLayout srcColorLayout = isFirstModel ? VK_IMAGE_LAYOUT_UNDEFINED : VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
   VkImageLayout srcDepthLayout = isFirstModel ? VK_IMAGE_LAYOUT_UNDEFINED : VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
-
-  VkViewport viewport{
-    .x = 0.f,
-    .y = static_cast<float>(swapchainExtent.height),
-    .width = static_cast<float>(swapchainExtent.width),
-    .height = -static_cast<float>(swapchainExtent.height),
-    .minDepth = 0.f,
-    .maxDepth = 1.f,
-  };
-
-  VkRect2D scissor{
-    .offset = {0, 0},
-    .extent = swapchainExtent,
-  };
 
   for (size_t i = 0; i < cmdBufs.size(); i++) {
     auto& cmdBuf = cmdBufs[i];
     auto& modelContext = m_modelContexts[modelIdx];
+    VulkanTexture* offlineColorImage = m_offscreenImages[i].m_color;
+    VulkanTexture* offlineDepthImage = m_offscreenImages[i].m_depth;
 
     wrappers::beginCommandBuffer(cmdBuf, VK_COMMAND_BUFFER_USAGE_SIMULTANEOUS_USE_BIT);
 
-    wrappers::imageMemBarrier2(
-      cmdBuf,
-      m_offlineImages[i].m_color->m_image,
-      swapchainFormat,
-      1,
-      1,
-      0,
-      srcColorLayout,
-      VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL
-    );
+    offlineColorImage->transitionLayout(cmdBuf, srcColorLayout, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+    offlineDepthImage->transitionLayout(cmdBuf, srcDepthLayout, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
 
-    wrappers::imageMemBarrier2(
-      cmdBuf,
-      m_offlineImages[i].m_depth->m_image,
-      depthFormat,
-      1,
-      1,
-      0,
-      srcDepthLayout,
-      VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL
-    );
-
-    // std::println("BeginRendering: cmdBuf={}, colorAttachmentImage={}\n", (void*)cmdBuf, (void*)m_offlineImages[i].m_color->m_image);
-    beginRendering(cmdBuf, m_offlineImages[i].m_color->m_imageView, m_offlineImages[i].m_depth->m_imageView, isFirstModel);
-
-    vkCmdSetViewport(cmdBuf, 0, 1, &viewport);
-    vkCmdSetScissor(cmdBuf, 0, 1, &scissor);
+    beginRendering(cmdBuf, offlineColorImage->m_imageView, offlineDepthImage->m_imageView, isFirstModel);
 
     m_pipelines[lightingMode].bind(i, cmdBuf, modelContext.m_descSets[i], modelContext.m_baseTextureIndex);
     modelContext.m_model.recordCommandBufferIndirect(cmdBuf);
-    m_skybox.recordCommandBuffer(cmdBuf, i);
+    // m_skybox.recordCommandBuffer(cmdBuf, i);
 
     endRendering(cmdBuf);
 
     wrappers::endCommandBuffer(cmdBuf);
   }
 
-  dprint("Recorded command buffers, modelIdx: [{}], lightingMode: [{}]", modelIdx, lightingMode);
+  dprint("Recorded rednering command buffers, modelIdx: [{}], lightingMode: [{}]", modelIdx, lightingMode);
 }
 
-void VulkanApp::initComputePostProcessCommandBuffers() {
-  m_computePostProcessCmdBufs.resize(m_numImages);
-  m_core.allocateCommandBuffers(m_numImages, m_computePostProcessCmdBufs.data());
-
+void VulkanApp::recordToneMappingCommandBuffers() {
   for (u32 i = 0; i < m_numImages; i++) {
-    VkCommandBuffer cmdBuf = m_computePostProcessCmdBufs[i];
-    VkImage swapchainImage = m_core.getImage(i);
-    VkImage offlineImage = m_offlineImages[i].m_color->m_image;
-    VkFormat format = m_core.getSwapchainSurfaceFormat().format;
+    VkCommandBuffer cmdBuf = m_toneMappingCmdBufs[i];
+    VulkanBaseImage& swapchainImage = m_core.getSwapchainImage(i);
+    VulkanTexture* offscreenColorTexture = m_offscreenImages[i].m_color;
 
     wrappers::beginCommandBuffer(cmdBuf, VK_COMMAND_BUFFER_USAGE_SIMULTANEOUS_USE_BIT);
 
-    wrappers::imageMemBarrier2(
-      cmdBuf,
-      offlineImage,
-      format,
-      1,
-      1,
-      0,
+    offscreenColorTexture->transitionLayout(cmdBuf,
       VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-      VK_IMAGE_LAYOUT_GENERAL
-    );
+      VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
 
-    // Transition swapchain to GENERAL for compute writes
-    wrappers::imageMemBarrier2(
-      cmdBuf,
-      swapchainImage,
-      format,
-      1,
-      1,
-      0,
+    swapchainImage.transitionLayout(cmdBuf,
       VK_IMAGE_LAYOUT_UNDEFINED,
-      VK_IMAGE_LAYOUT_GENERAL
-    );
+      VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
 
-    VkExtent2D swapchainExtent = m_core.getSwapchainExtent();
-    u32 groupCountX = (swapchainExtent.width + 15) / 16;
-    u32 groupCountY = (swapchainExtent.height + 15) / 16;
+    m_core.beginDynamicRenderingSwapchain(cmdBuf, i, nullptr, nullptr);
+    m_toneMappingPipeline.bind(cmdBuf, m_toneMappingDescSets[i]);
+    m_toneMappingPipeline.recordCommandBuffer(cmdBuf);
+    m_core.endDynamicRendering(cmdBuf);
 
-    m_postprocessPipeline.recordCommandBuffer(m_postprocesseDescSets[i], cmdBuf, groupCountX, groupCountY, 1);
-
-    // Transition swapchain back to color attachment for ImGui
-    wrappers::imageMemBarrier2(
-      cmdBuf,
-      swapchainImage,
-      format,
-      1,
-      1,
-      0,
-      VK_IMAGE_LAYOUT_GENERAL,
-      VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL
-    );
-
-    wrappers::endCommandBuffer(cmdBuf, "Failed to record compute post-process command buffer");
+    wrappers::endCommandBuffer(cmdBuf, "Failed to record tone mapping command buffer");
   }
 }
 
-void VulkanApp::initFallbackCommandBuffers() {
-  m_fallbackCopyCmdBufs.resize(m_numImages);
-  m_core.allocateCommandBuffers(m_numImages, m_fallbackCopyCmdBufs.data());
-
+void VulkanApp::recordFallbackCopyCommandBuffers() {
   VkExtent2D swapchainExtent = m_core.getSwapchainExtent();
 
   for (u32 i = 0; i < m_numImages; i++) {
     VkCommandBuffer cmdBuf = m_fallbackCopyCmdBufs[i];
-    VkImage swapchainImage = m_core.getImage(i);
-    VkImage offlineImage = m_offlineImages[i].m_color->m_image;
-    VkFormat format = m_core.getSwapchainSurfaceFormat().format;
+    VulkanBaseImage& swapchainImage = m_core.getSwapchainImage(i);
+    VulkanTexture* offscreenColorTexture = m_offscreenImages[i].m_color;
 
     wrappers::beginCommandBuffer(cmdBuf, VK_COMMAND_BUFFER_USAGE_SIMULTANEOUS_USE_BIT);
 
     // 1. Transition Offline to Source, Swapchain to Destination
-    wrappers::imageMemBarrier2(
-      cmdBuf,
-      offlineImage,
-      format,
-      1,
-      1,
-      0,
-      VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-      VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL
-    );
 
-    wrappers::imageMemBarrier2(
-      cmdBuf,
-      swapchainImage,
-      format,
-      1,
-      1,
-      0,
+    offscreenColorTexture->transitionLayout(cmdBuf,
+      VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+      VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+
+    swapchainImage.transitionLayout(cmdBuf,
       VK_IMAGE_LAYOUT_UNDEFINED,
-      VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL
-    );
+      VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
 
     // NOTE: ???
     // 2. Use BLIT instead of COPY to automatically scale 1440 down to 1415 gracefully
@@ -519,19 +428,13 @@ void VulkanApp::initFallbackCommandBuffers() {
     };
 
     vkCmdBlitImage(cmdBuf,
-      offlineImage  , VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-      swapchainImage, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+      offscreenColorTexture->m_image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+      swapchainImage.m_image        , VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
       1, &blitRegion, VK_FILTER_LINEAR);
 
     // 3. Transition Swapchain back to COLOR_ATTACHMENT_OPTIMAL for ImGui
-    wrappers::imageMemBarrier2(
-      cmdBuf,
-      swapchainImage,
-      format,
-      1,
-      1,
-      0,
-      VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+    swapchainImage.transitionLayout(cmdBuf,
+      // VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
       VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL
     );
 
@@ -539,59 +442,19 @@ void VulkanApp::initFallbackCommandBuffers() {
   }
 }
 
-void VulkanApp::initTransitionCommandBuffers() {
-  m_transitionCmdBufs.resize(m_numImages);
-  m_core.allocateCommandBuffers(m_numImages, m_transitionCmdBufs.data());
-
+void VulkanApp::recordSwapchainColorToPresentCommandBuffers() {
   for (u32 i = 0; i < m_numImages; i++) {
-    VkCommandBuffer cmdBuf = m_transitionCmdBufs[i];
-    VkImage currImage = m_core.getImage(i);
-    VkFormat format = m_core.getSwapchainSurfaceFormat().format;
+    VkCommandBuffer cmdBuf = m_swapchainColorToPresentCmdBufs[i];
+    VulkanBaseImage& swapchainImage = m_core.getSwapchainImage(i);
 
     wrappers::beginCommandBuffer(cmdBuf, VK_COMMAND_BUFFER_USAGE_SIMULTANEOUS_USE_BIT);
 
-    // NOTE: ???
-    // Accept GENERAL as the incoming layout, mapping it smoothly to PRESENT_SRC_KHR
-    wrappers::imageMemBarrier2(
-      cmdBuf,
-      currImage,
-      format,
-      1,
-      1,
-      0,
+    swapchainImage.transitionLayout(cmdBuf,
       VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
       VK_IMAGE_LAYOUT_PRESENT_SRC_KHR
     );
 
     wrappers::endCommandBuffer(cmdBuf, "Failed to record transition command buffer");
-  }
-}
-
-void VulkanApp::initComputeTransitionCommandBuffers() {
-  m_computeTransitionCmdBufs.resize(m_numImages);
-  m_core.allocateCommandBuffers(m_numImages, m_computeTransitionCmdBufs.data());
-
-  for (u32 i = 0; i < m_numImages; i++) {
-    VkCommandBuffer cmdBuf = m_computeTransitionCmdBufs[i];
-    VkImage currImage = m_core.getImage(i);
-    VkFormat format = m_core.getSwapchainSurfaceFormat().format;
-
-    wrappers::beginCommandBuffer(cmdBuf, VK_COMMAND_BUFFER_USAGE_SIMULTANEOUS_USE_BIT);
-
-    // NOTE: ???
-    // Transition directly from GENERAL (Compute Output) back into presentation source
-    wrappers::imageMemBarrier2(
-      cmdBuf,
-      currImage,
-      format,
-      1,
-      1,
-      0,
-      VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-      VK_IMAGE_LAYOUT_PRESENT_SRC_KHR
-    );
-
-    wrappers::endCommandBuffer(cmdBuf, "Failed to record compute transition command buffer");
   }
 }
 
@@ -635,19 +498,19 @@ void VulkanApp::updateUniformBuffers(u32 imageIndex, u32 modelIndex) {
       sin(lightYaw) * cos(lightPitch)
     });
 
-  m_skybox.update(imageIndex, vp_NoTranslate);
+  // m_skybox.update(imageIndex, vp_NoTranslate);
 
-  // Pipeline independent update, maybe make a static method
-  m_pipelines[0].updateUniformBuffers(
-    imageIndex,
+  // Pipeline independent update
+  LightingProgram::updateUniformBuffers(
+    m_device,
     wvp,
     world,
     m_modelContexts[modelIndex].m_model.getTransformations(),
     ambientLight,
     lightDir,
     lightColor,
-    m_modelContexts[modelIndex].m_uniformBuffersVS,
-    m_modelContexts[modelIndex].m_uniformBuffersFS
+    m_modelContexts[modelIndex].m_uniformBuffersVS[imageIndex],
+    m_modelContexts[modelIndex].m_uniformBuffersFS[imageIndex]
   );
 }
 
@@ -676,30 +539,20 @@ void VulkanApp::endRendering(VkCommandBuffer cmdBuf) {
   m_core.endDynamicRendering(cmdBuf);
 }
 
-void VulkanApp::freeComputePostProcessCommandBuffers() {
-  m_core.freeCommandBuffers(m_computePostProcessCmdBufs.size(), m_computePostProcessCmdBufs.data());
-}
-
-void VulkanApp::freeFallbackCommandBuffers() {
-  m_core.freeCommandBuffers(m_fallbackCopyCmdBufs.size(), m_fallbackCopyCmdBufs.data());
-}
-
-void VulkanApp::freeTransitionCommandBuffers() {
-  m_core.freeCommandBuffers(m_transitionCmdBufs.size(), m_transitionCmdBufs.data());
-}
-
-void VulkanApp::freeComputeTransitionCommandBuffers() {
-  m_core.freeCommandBuffers(m_computeTransitionCmdBufs.size(), m_computeTransitionCmdBufs.data());
-}
-
-void VulkanApp::freeDrawCommandBuffers() {
+void VulkanApp::freeCommandBuffers() {
   for (u32 i = 0; i < m_modelContexts.size(); i++)
     for (auto& cmdBuf : m_cmdBufs[i])
-      m_core.freeCommandBuffers(cmdBuf.baseMeshDraw.size(), cmdBuf.baseMeshDraw.data());
+      m_core.freeCommandBuffers(cmdBuf.baseMeshDraw);
+
+  m_core.freeCommandBuffers(m_swapchainColorToPresentCmdBufs);
+  m_core.freeCommandBuffers(m_toneMappingCmdBufs);
+  m_core.freeCommandBuffers(m_fallbackCopyCmdBufs);
+
+  dprint("Freed command buffers");
 }
 
 void VulkanApp::destroySkybox() {
-  m_skybox.destroy();
+  // m_skybox.destroy();
 }
 
 void VulkanApp::destroyModelContexts() {
@@ -712,20 +565,16 @@ void VulkanApp::destroyPipelines() {
   for (LightingProgram& p : m_pipelines)
     p.destroy();
 
-  m_postprocessPipeline.destroy();
+  m_toneMappingPipeline.destroy();
 
   dprint("Destroyed graphics pipelines");
 }
 
-void VulkanApp::destroyOfflineImages() {
-  for (auto& img : m_offlineImages) {
-    img.m_color->destroy();
-    img.m_depth->destroy();
-    delete img.m_color;
-    delete img.m_depth;
-  }
+void VulkanApp::destroyOffscreenImages() {
+  for (auto& img : m_offscreenImages)
+    img.destroy();
 
-  dprint("Destroyed offline images");
+  dprint("Destroyed offscreen images");
 }
 
 void VulkanApp::destroyBigTextureArray() {

@@ -16,6 +16,7 @@ struct Vertex {
   float colorR, colorG, colorB, colorA;
 };
 
+// UBO (SSBO)...
 struct UniformData {
   mat4 WVP;
   mat4 normalMatrix;
@@ -40,9 +41,9 @@ layout(set = 1, binding = 1) readonly buffer IndicesBuffer {
   uint data[];
 } ssbo_indices;
 
-layout(set = 1, binding = 2) readonly uniform MatricesBuffer {
-  UniformData data[512];
-} ubo_matrices;
+layout(set = 1, binding = 2) readonly buffer MatricesBuffer {
+  UniformData data[];
+} ssbo_matrices;
 
 layout(std430, set = 1, binding = 4) readonly buffer MetaDatasBuffer {
   MetaData metas[];
@@ -62,10 +63,10 @@ void main() {
   vec3 pos = vec3(vert.x, vert.y, vert.z);
   vec3 normal = vec3(vert.normalX, vert.normalY, vert.normalZ);
 
-  gl_Position = ubo_matrices.data[drawId].WVP * vec4(pos, 1.f);
+  gl_Position = ssbo_matrices.data[drawId].WVP * vec4(pos, 1.f);
 
   v_uv = vec2(vert.u, vert.v);
-  v_normal = mat3(ubo_matrices.data[drawId].normalMatrix) * normal;
+  v_normal = mat3(ssbo_matrices.data[drawId].normalMatrix) * normal;
   v_tangent = vec3(vert.tangentX, vert.tangentY, vert.tangentZ);
   v_bitangent = vec3(vert.bitangentX, vert.bitangentY, vert.bitangentZ);
   v_color = vec4(vert.colorR, vert.colorG, vert.colorB, vert.colorA);

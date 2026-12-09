@@ -5,7 +5,7 @@
 #include "VulkanGraphicsPipeline3.hpp"
 #include "VulkanGraphicsPipeline4.hpp"
 #include "model_desc.hpp"
-#include "VulkanTexture.hpp"
+#include "texture.hpp"
 #include "../model/CoreModel.hpp"
 
 namespace lve {
@@ -51,7 +51,6 @@ private:
 	std::vector<std::vector<VkDescriptorSet>> m_descriptorSets;
   VkDescriptorSet m_textureDescriptorSet = VK_NULL_HANDLE;
 	size_t m_vertexSize = 0;	// sizeof(Vertex) OR sizeof(SkinnedVertex)
-	std::vector<VulkanTexture*> m_materialsVulkanTextures;
 	std::vector<mat4> m_transformations;
 
 	struct VulkanMeshEntry {

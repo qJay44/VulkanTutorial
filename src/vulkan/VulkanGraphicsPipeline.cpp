@@ -46,6 +46,31 @@ void VulkanGraphicsPipeline::init(
   );
 }
 
+void VulkanGraphicsPipeline::init(
+  VulkanCore& core,
+  VkFormat colorFormat,
+  VkDescriptorPool descPool,
+  VkShaderModule vs,
+  VkShaderModule fs,
+  VkSpecializationInfo* specInfoVS,
+  VkSpecializationInfo* specInfoFS
+) {
+  m_device = core.getDevice();
+  m_descriptorPool = descPool;
+  m_descriptorSetLayouts = createDescriptorSetLayouts(core);
+
+  m_pipeline = createPipeline(
+    core.getWindow(),
+    vs,
+    fs,
+    colorFormat,
+    core.getDepthFormat(),
+    VK_COMPARE_OP_LESS,
+    specInfoVS,
+    specInfoFS
+  );
+}
+
 void VulkanGraphicsPipeline::bind(VkCommandBuffer cmdBuf, VkDescriptorSet descSet) {
   bind(cmdBuf, std::vector<VkDescriptorSet>{descSet});
 }
@@ -95,6 +120,10 @@ std::vector<VkPushConstantRange> VulkanGraphicsPipeline::getPushConstantRange() 
 }
 VkCullModeFlags VulkanGraphicsPipeline::getCullMode() const {
   return VK_CULL_MODE_BACK_BIT;
+}
+
+VkCullModeFlags VulkanGraphicsPipeline::getDepthTestEnable() const {
+  return VK_TRUE;
 }
 
 VkPipeline VulkanGraphicsPipeline::createPipeline(
@@ -177,7 +206,7 @@ VkPipeline VulkanGraphicsPipeline::createPipeline(
 
   VkPipelineDepthStencilStateCreateInfo depthStencilStateInfo{};
   depthStencilStateInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
-  depthStencilStateInfo.depthTestEnable = VK_TRUE;
+  depthStencilStateInfo.depthTestEnable = getDepthTestEnable();
   depthStencilStateInfo.depthWriteEnable = VK_TRUE;
   depthStencilStateInfo.depthCompareOp = depthCompareOp;
   depthStencilStateInfo.depthBoundsTestEnable = VK_FALSE;

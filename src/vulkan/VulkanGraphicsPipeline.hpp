@@ -25,6 +25,16 @@ public:
     VkSpecializationInfo* specInfoFS
   );
 
+  void init(
+    VulkanCore& core,
+    VkFormat colorFormat,
+    VkDescriptorPool descPool,
+    VkShaderModule vs,
+    VkShaderModule fs,
+    VkSpecializationInfo* specInfoVS,
+    VkSpecializationInfo* specInfoFS
+  );
+
   void bind(VkCommandBuffer cmdBuf, VkDescriptorSet descSet);
   void bind(VkCommandBuffer cmdBuf, const std::vector<VkDescriptorSet>& descSets);
   void bind(VkCommandBuffer cmdBuf);
@@ -33,6 +43,8 @@ public:
   void destroy(bool destroyLayouts);
 
 protected:
+  VulkanShader m_vs;
+  VulkanShader m_fs;
   VkDevice m_device = VK_NULL_HANDLE;
   std::vector<VkDescriptorSetLayout> m_descriptorSetLayouts{VK_NULL_HANDLE};
   VkPipelineLayout m_pipelineLayout = VK_NULL_HANDLE;
@@ -41,10 +53,9 @@ protected:
   virtual std::vector<VkDescriptorSetLayout> createDescriptorSetLayouts(VulkanCore& core) = 0;
   virtual std::vector<VkPushConstantRange> getPushConstantRange() const;
   virtual VkCullModeFlags getCullMode() const;
+  virtual VkCullModeFlags getDepthTestEnable() const;
 
 private:
-  VulkanShader m_vs;
-  VulkanShader m_fs;
   VkPipeline m_pipeline = VK_NULL_HANDLE;
   VkDescriptorPool m_descriptorPool = VK_NULL_HANDLE; // shared pool, don't destroy
 

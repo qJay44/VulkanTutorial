@@ -16,6 +16,7 @@ void CheckVkResult(VkResult res) {
   CHECK_VK_RESULT(res, "Vulkan ImGui error")
 }
 
+[[maybe_unused]]
 void fixGammaStyle() {
   ImGuiStyle &style = ImGui::GetStyle();
   // Go through every colour and convert it to linear
@@ -67,7 +68,9 @@ void ImGuiRenderer::update() {
   for (size_t i = 0; i < 4; i++)
     ImGui::RadioButton(lightingModeNames[i], (int*)&m_app->m_lightingMode, i);
 
-  ImGui::Checkbox("Post-process", &m_app->m_enablePostprocess);
+  ImGui::Separator();
+
+  ImGui::Checkbox("Enable tone mapping", &m_app->m_enableToneMapping);
 
   if (ImGui::CollapsingHeader("Camera")) {
     auto& cam = m_app->m_camera;
@@ -100,13 +103,8 @@ VkCommandBuffer ImGuiRenderer::prepareCommandBuffer(u32 imageIndex) {
 
   m_core->endDynamicRendering(cmdBuf);
 
-  wrappers::imageMemBarrier2(
-    cmdBuf,
-    m_core->getImage(imageIndex),
-    m_core->getSwapchainSurfaceFormat().format,
-    1,
-    1,
-    0,
+  VulkanBaseImage& swapchainImage = m_core->getSwapchainImage(imageIndex);
+  swapchainImage.transitionLayout(cmdBuf,
     VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
     VK_IMAGE_LAYOUT_PRESENT_SRC_KHR
   );
@@ -117,7 +115,7 @@ VkCommandBuffer ImGuiRenderer::prepareCommandBuffer(u32 imageIndex) {
 }
 
 void ImGuiRenderer::destroy() {
-  m_core->freeCommandBuffers(static_cast<u32>(m_cmdBufs.size()), m_cmdBufs.data());
+  m_core->freeCommandBuffers(m_cmdBufs);
 
   ImGui_ImplVulkan_Shutdown();
   ImGui_ImplGlfw_Shutdown();
@@ -211,8 +209,7 @@ void ImGuiRenderer::initImGui() {
   };
 
   ImGui_ImplVulkan_Init(&initInfo);
-  m_cmdBufs.resize(m_core->getNumImages());
-  m_core->allocateCommandBuffers(m_core->getNumImages(), m_cmdBufs.data());
+  m_core->allocateCommandBuffers(m_core->getNumImages(), m_cmdBufs);
 }
 
 } // namespace lve

@@ -53,7 +53,7 @@ struct CoreMaterial {
   ~CoreMaterial() {
     for (Texture*& tex : textures) {
       if (tex) {
-        tex->destroyTexture();
+        tex->destroy();
         delete tex; tex = nullptr;
       }
     }

@@ -6,10 +6,6 @@ namespace lve {
 
 class PostprocessComputePipeline : public VulkanComputePipeline {
 public:
-  struct OfflineImage {
-    VulkanTexture* m_color;
-    VulkanTexture* m_depth;
-  };
 
   enum Binding {
     Binding_ImageInput,
@@ -22,7 +18,7 @@ public:
   void updateDescriptorSets(
     std::vector<VkDescriptorSet>& descriptorSets,
     const std::vector<VkImageView>& swapChainImageViews,
-    const std::vector<OfflineImage>& offlineImages
+    const std::vector<OffscreenImage>& offlineImages
   );
 
 protected:

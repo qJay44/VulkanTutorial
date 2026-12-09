@@ -1,4 +1,4 @@
-#include "VulkanTexture.hpp"
+#include "texture.hpp"
 
 #include "VulkanCore.hpp"
 #include "stb/stb_image.h"
@@ -6,7 +6,8 @@
 namespace lve {
 
 VulkanTexture::VulkanTexture(class VulkanCore* core, const std::string& dbgName)
-  : m_core(core), dbgName(dbgName) {
+  : m_core(core) {
+  m_dbgName = dbgName;
 }
 
 void VulkanTexture::load(const void* data, size_t dataSize, bool isSRGB) {
@@ -31,23 +32,15 @@ void VulkanTexture::load(const fspath& path, bool isSRGB) {
   m_core->createTexture2D(path, this, format);
 }
 
-void VulkanTexture::destroyTexture() {
+void VulkanTexture::destroy() {
   VkDevice device = m_core->getDevice();
+  VulkanBaseImage::destroy(m_core->getDevice());
 
   if (m_sampler   != VK_NULL_HANDLE) vkDestroySampler(device, m_sampler, nullptr);
   if (m_mem       != VK_NULL_HANDLE) vkFreeMemory(device, m_mem, nullptr);
-  if (m_imageView != VK_NULL_HANDLE) vkDestroyImageView(device, m_imageView, nullptr);
-  if (m_image     != VK_NULL_HANDLE) vkDestroyImage(device, m_image, nullptr);
 
-  m_imageView = VK_NULL_HANDLE;
-  m_image     = VK_NULL_HANDLE;
   m_sampler   = VK_NULL_HANDLE;
   m_mem       = VK_NULL_HANDLE;
-}
-
-void VulkanTexture::destroy() {
-  destroyTexture();
-  // destroyImage(m_core->getDevice());
 }
 
 void VulkanTexture::loadEctCubemap(const fspath& path) {
@@ -160,6 +153,18 @@ void VulkanTexture::imageMemoryBarrier(
 
 	// Track new layout
 	m_layout = newLayout;
+}
+
+void OffscreenImage::destroy() {
+  if (m_color) {
+    m_color->destroy();
+    delete m_color;
+  }
+
+  if (m_depth) {
+    m_depth->destroy();
+    delete m_depth;
+  }
 }
 
 } // namespace lve

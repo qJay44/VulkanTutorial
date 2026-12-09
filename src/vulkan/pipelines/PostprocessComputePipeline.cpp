@@ -5,7 +5,7 @@ namespace lve {
 void PostprocessComputePipeline::updateDescriptorSets(
   std::vector<VkDescriptorSet>& descriptorSets,
   const std::vector<VkImageView>& swapChainImageViews,
-  const std::vector<OfflineImage>& offlineImages
+  const std::vector<OffscreenImage>& offlineImages
 ) {
   u32 descCount = descriptorSets.size();
   std::vector<VkWriteDescriptorSet> writeDescriptorSets(descCount * Binding_NumBindings);

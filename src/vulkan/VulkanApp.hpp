@@ -9,7 +9,7 @@
 #include "VulkanShader.hpp"
 #include "VulkanSkybox.hpp"
 #include "gui/ImGuiRenderer.hpp"
-#include "pipelines/PostprocessComputePipeline.hpp"
+#include "pipelines/ToneMappingPipeline.hpp"
 
 namespace lve {
 
@@ -35,7 +35,7 @@ private:
   struct ModelContext {
     VulkanModel m_model;
     std::vector<VkDescriptorSet> m_descSets;
-    std::vector<VulkanBufferAndMemory> m_uniformBuffersVS;
+    std::vector<VulkanBufferAndMemory> m_uniformBuffersVS; // NOTE: Actually is SSBO now
     std::vector<VulkanBufferAndMemory> m_uniformBuffersFS;
     u32 m_baseTextureIndex = 0;
 
@@ -56,17 +56,16 @@ private:
   VulkanSkybox m_skybox;
 
   std::vector<std::vector<MeshCommandBuffers>> m_cmdBufs; // outer dim: meshes, inner dim: lighting modes
-  std::vector<VkCommandBuffer> m_transitionCmdBufs;
-  std::vector<VkCommandBuffer> m_computeTransitionCmdBufs;
-  std::vector<VkCommandBuffer> m_computePostProcessCmdBufs;
+  std::vector<VkCommandBuffer> m_swapchainColorToPresentCmdBufs;
+  std::vector<VkCommandBuffer> m_toneMappingCmdBufs;
   std::vector<VkCommandBuffer> m_fallbackCopyCmdBufs;
 
   BigTextureArray m_bigTextureArray;
   LightingProgram m_pipelines[LightingProgram::LightingMode_NumLightingMode];
 
-  PostprocessComputePipeline m_postprocessPipeline;
-  std::vector<VkDescriptorSet> m_postprocesseDescSets;
-  std::vector<PostprocessComputePipeline::OfflineImage> m_offlineImages;
+  ToneMappingPipeline m_toneMappingPipeline;
+  std::vector<VkDescriptorSet> m_toneMappingDescSets;
+  std::vector<OffscreenImage> m_offscreenImages;
 
   u32 m_lightingMode = LightingProgram::LightingMode_Full;
   std::vector<ModelConfig> m_modelConfigs;
@@ -78,30 +77,29 @@ private:
 
   Camera m_camera{};
   bool m_cursorEnabled = false;
-  bool m_enablePostprocess = false;
+  bool m_enableToneMapping = false;
 
 private:
   void createShaders();
   void createModelsConfigs();
   void createDescriptorPool();
   void createBigTextureArray();
-  void createOfflineImages();
+  void createOffscreenImages();
   void createPipelines();
   void createModelsContexts();
   void createSkybox(const fspath& path);
 
-  // createModelsContexts() chain
+  // [createModelsContexts] chain
   void createUniformBuffers(u32 modelIdx);
   void createDescriptorSets(u32 modelIdx, ModelDesc& md);
   void updateBaseTextureIndices(std::vector<ModelDesc>& modelDescs);
 
-  void allocateDrawCommandBuffers();
+  void allocateCommandBuffers();
   void recordCommandBuffers();
-  void recordCommandBuffersInternal(u32 modelIdx, u32 lightingMode, std::vector<VkCommandBuffer>& cmdBufs);
-  void initComputePostProcessCommandBuffers();
-  void initFallbackCommandBuffers(); // Fallback buffer used ONLY when post-processing is disabled to copy the frame over
-  void initTransitionCommandBuffers();
-  void initComputeTransitionCommandBuffers();
+  void recordRenderingCommandBuffers(u32 modelIdx, u32 lightingMode, std::vector<VkCommandBuffer>& cmdBufs);
+  void recordToneMappingCommandBuffers();
+  void recordFallbackCopyCommandBuffers();
+  void recordSwapchainColorToPresentCommandBuffers();
 
   void updateCameraInput(float dt);
   void updateUniformBuffers(u32 imageIndex, u32 modelIndex);
@@ -109,16 +107,12 @@ private:
   void beginRendering(VkCommandBuffer cmdBuf, VkImageView imageView, VkImageView depthView, bool isFirstCommandBuffer);
   void endRendering(VkCommandBuffer cmdBuf);
 
-  void freeComputePostProcessCommandBuffers();
-  void freeFallbackCommandBuffers(); // Fallback buffer used ONLY when post-processing is disabled to copy the frame over
-  void freeTransitionCommandBuffers();
-  void freeComputeTransitionCommandBuffers();
-  void freeDrawCommandBuffers();
+  void freeCommandBuffers();
 
   void destroySkybox();
   void destroyModelContexts();
   void destroyPipelines();
-  void destroyOfflineImages();
+  void destroyOffscreenImages();
   void destroyBigTextureArray();
   void destroyDescriptorPool();
   void destroyShaders();
